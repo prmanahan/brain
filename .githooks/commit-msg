@@ -1,0 +1,69 @@
+#!/bin/sh
+# commit-msg: refuse a commit whose MESSAGE matches a secret pattern. Same pattern table as
+# pre-commit, from secret-patterns.sh. Names the pattern, never the match. Best-effort:
+# `--no-verify` skips it.
+#
+# FAIL CLOSED, by structure, as in pre-commit: the check runs as a child (`--check`) under
+# `set -eu`, so any failing command aborts it. The parent allows ONLY an explicit all-clear: the
+# child's status 12 AND the token below printed as its very last act. A failing step's own status
+# passes through errexit, so 12 alone could be produced by a failing step; the token is not a
+# secret and does not resist the table's author. The parent maps 11 to "the message matches a
+# pattern" and refuses everything else, including 0 (a shell can exit 0 after a failed `.` of the
+# table, or a `set -u` violation, when an EXIT trap is set). grep rc 1 is the only non-error "no
+# match"; a pattern that does not compile is an error, never "no match".
+clear_token=secret-check-clear-commit-msg
+
+if [ "${1:-}" != "--check" ]; then
+  if [ -z "${1:-}" ]; then
+    printf '%s\n' "commit-msg REFUSED: the secret check itself FAILED (no message file argument); refusing to guess." >&2
+    exit 1
+  fi
+  out=$(sh "$0" --check "$1")
+  rc=$?
+  if [ "$rc" -eq 12 ] && [ "$out" = "$clear_token" ]; then
+    exit 0
+  fi
+  case "$rc" in
+    11)
+      echo "Remove the secret from the message. If it is real, rotate it." >&2
+      exit 1
+      ;;
+    *)
+      printf '%s\n' "commit-msg REFUSED: the secret check itself FAILED (internal error, rc=$rc); refusing to guess." >&2
+      exit 1
+      ;;
+  esac
+fi
+
+# ---- child: everything below aborts on the first failing command ----
+set -eu
+unset GREP_OPTIONS
+LC_ALL=C
+export LC_ALL
+
+hookdir=$(cd "$(dirname "$0")" && pwd)
+. "$hookdir/secret-patterns.sh"
+
+msg=${2:?commit-msg: no message file argument}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# NUL bytes would truncate a line in some awks/greps; make them ordinary characters first.
+tr '\000' ' ' <"$msg" >"$tmp/m0"
+secret_scrub <"$tmp/m0" >"$tmp/m"
+secret_load_table "$tmp/patterns" || exit 2
+
+found=0
+while IFS="$TAB" read -r pname pre; do
+  if grep -a -q -E -e "$pre" "$tmp/m"; then
+    printf "commit-msg REFUSED: the commit message matches secret pattern '%s'. The match is not shown.\n" "$pname" >&2
+    found=1
+  else
+    rc=$?
+    [ "$rc" -eq 1 ] || exit 2
+  fi
+done <"$tmp/patterns"
+
+[ "$found" -eq 0 ] || exit 11
+printf '%s\n' "$clear_token"
+exit 12

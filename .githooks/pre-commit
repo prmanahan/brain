@@ -1,0 +1,114 @@
+#!/bin/sh
+# pre-commit: refuse a commit that adds a secret.
+#
+# A narrow regex over the ADDED lines of the staged diff: removed and context lines are never
+# scanned, so deleting a leaked secret is allowed. The patterns are in secret-patterns.sh, shared
+# with commit-msg. It runs on every `git commit`; git does not run it for a conflict-free merge,
+# cherry-pick or rebase, and `--no-verify` skips it. A match refuses the commit and names the file
+# and the pattern; the matched text is never printed. This layer is best-effort and bypassable.
+#
+# FAIL CLOSED, by structure: the check runs as a child (`--check`) under `set -eu`, so ANY command
+# that fails aborts it. The parent allows ONLY an explicit all-clear: the child's status 12 AND the
+# token below printed as the child's very last act. Status 12 alone is not enough, because errexit
+# passes a failing command's own status through, so a step that failed with exactly 12 would read as
+# clear. The parent maps 11 to "a secret was found" and refuses everything else, including 0 and a
+# missing `sh`. Plain 0 is not an all-clear on purpose: a shell can exit 0 after a failed `.` of the
+# table, or after a `set -u` violation, when an EXIT trap is set (measured on the macOS /bin/sh),
+# and a hook that read that as success would fail open. An error in the hook's own work (table
+# absent, unreadable or empty, a pattern that does not compile, the staged-diff read failing) is
+# therefore a refusal that says FAILED.
+clear_token=secret-check-clear-pre-commit
+
+if [ "${1:-}" != "--check" ]; then
+  out=$(sh "$0" --check)
+  rc=$?
+  if [ "$rc" -eq 12 ] && [ "$out" = "$clear_token" ]; then
+    exit 0
+  fi
+  case "$rc" in
+    11)
+      echo "Remove the secret from the staged change. If it is real, rotate it: rewriting history does not un-leak it." >&2
+      exit 1
+      ;;
+    *)
+      printf '%s\n' "pre-commit REFUSED: the secret check itself FAILED (internal error, rc=$rc); refusing to guess." >&2
+      exit 1
+      ;;
+  esac
+fi
+
+# ---- child: everything below aborts on the first failing command ----
+set -eu
+unset GREP_OPTIONS
+LC_ALL=C
+export LC_ALL
+
+hookdir=$(cd "$(dirname "$0")" && pwd)
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+secret=0
+
+. "$hookdir/secret-patterns.sh"
+secret_load_table "$tmp/patterns" || exit 2
+
+# Added lines to $tmp/added, the owning file of line N to line N of $tmp/owner.
+#  - exclusion polarity (--diff-filter=d: everything but deletes), so a new status letter such as
+#    a typechange (T) is scanned rather than skipped;
+#  - --text, because a -diff/binary attribute would otherwise replace the content with a
+#    "Binary files differ" line and hide it;
+#  - NUL -> space BEFORE awk: macOS awk truncates a line at a NUL, hiding what follows it;
+#  - core.quotePath=false so non-ASCII names print intact; git still quotes names holding a
+#    newline, tab, quote or backslash, and the awk below unquotes them (newline kept as \001 so
+#    one name stays on one line of $tmp/owner).
+git -c core.quotePath=false diff --cached --no-ext-diff --no-color --no-textconv --text --no-renames -U0 \
+  --src-prefix=a/ --dst-prefix=b/ --diff-filter=d >"$tmp/sdiff0"
+tr '\000' ' ' <"$tmp/sdiff0" >"$tmp/sdiff"
+awk -v ADDED="$tmp/added" -v OWNER="$tmp/owner" '
+  function unq(s,   o, i, c, n) {
+    o = ""
+    for (i = 1; i <= length(s); i++) {
+      c = substr(s, i, 1)
+      if (c == "\\") {
+        i++; n = substr(s, i, 1)
+        if (n == "n") c = "\001"; else if (n == "t") c = "\t"; else c = n
+      }
+      o = o c
+    }
+    return o
+  }
+  BEGIN { printf "" >ADDED; printf "" >OWNER }
+  /^diff --git / { inhunk = 0; next }
+  !inhunk && /^\+\+\+ / {
+    f = substr($0, 5); sub(/\t.*$/, "", f)
+    if (f ~ /^"/) f = unq(substr(f, 2, length(f) - 2))
+    sub(/^b\//, "", f)
+    next
+  }
+  /^@@ / { inhunk = 1; next }
+  inhunk && /^\+/ { print substr($0, 2) >>ADDED; print f >>OWNER }
+' "$tmp/sdiff"
+
+secret_scrub <"$tmp/added" >"$tmp/added.s"
+
+while IFS="$TAB" read -r pname pre; do
+  # rc 0 = match, 1 = none; anything else is a real error and aborts the check (refuse)
+  if grep -a -n -E -e "$pre" "$tmp/added.s" >"$tmp/hit"; then
+    cut -d: -f1 <"$tmp/hit" >"$tmp/hitn"
+    awk 'NR == FNR { want[$1] = 1; next } (FNR in want) { print }' "$tmp/hitn" "$tmp/owner" >"$tmp/who0"
+    sort -u "$tmp/who0" >"$tmp/who"
+    while IFS= read -r wf; do
+      wf=$(printf '%s' "$wf" | tr '\001' '\n')
+      printf "pre-commit REFUSED: %s adds text matching secret pattern '%s'. The match is not shown.\n" "$wf" "$pname" >&2
+    done <"$tmp/who"
+    secret=1
+  else
+    rc=$?
+    [ "$rc" -eq 1 ] || exit 2
+  fi
+done <"$tmp/patterns"
+
+[ "$secret" -eq 0 ] || exit 11
+printf '%s\n' "$clear_token"
+exit 12

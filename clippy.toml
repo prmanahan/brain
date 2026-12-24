@@ -1,0 +1,18 @@
+# Workspace-root clippy.toml — carve-outs for test code.
+# These settings apply when clippy runs with --all-targets (i.e., test code is included).
+# Production paths still enforce the full strict lint set from Cargo.toml [workspace.lints.clippy].
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests            = true
+allow-unwrap-in-tests           = true
+allow-expect-in-tests           = true
+allow-dbg-in-tests              = true
+
+# R-18: only `init` creates a database. `Connection::open` creates a missing file and decodes
+# `file:` names as URIs; `open_with_flags` does either when its flags say so. The sanctioned
+# sites carry `#[expect(clippy::disallowed_methods, reason = "...")]`: `init`'s build and
+# immutable opens, and `Database::open_existing`. Test code is covered by a crate-level expect.
+disallowed-methods = [
+    { path = "rusqlite::Connection::open", reason = "creates a missing file and decodes `file:` URIs (R-18); use Database::open_existing" },
+    { path = "rusqlite::Connection::open_with_flags", reason = "the flags decide whether it creates or decodes a URI (R-18); use Database::open_existing, or init's sanctioned opens" },
+    { path = "rusqlite::Connection::open_with_flags_and_vfs", reason = "the flags decide whether it creates or decodes a URI (R-18)" },
+]

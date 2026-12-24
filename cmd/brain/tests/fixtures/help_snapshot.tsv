@@ -1,0 +1,38 @@
+activity	--db --help --json
+activity list	--actor --db --help --json --limit --target-type --task-id
+activity log	--action --actor --db --help --json --summary --target-id --target-type --task-id
+brain	--db --help --json --version
+carrier	--db --help --json
+carrier get	--db --help --json --name --repo
+carrier list	--db --help --json --name --repo
+carrier root	--db --help --json
+carrier root list	--db --help --json
+carrier root register	--cwd --db --help --json --session-id
+carrier root show	--cwd --db --help --json
+carrier write	--db --file --help --json
+file	--db --help --json
+file abort	--db --help --json
+file add	--content --db --file --help --json
+file begin	--db --help --json --message
+file delete	--db --help --json
+file end	--db --help --json
+file update	--content --db --file --help --json
+init	--db --help --json
+migrate	--db --help --json
+project	--db --help --json
+project create	--db --description --help --json --name --path
+project list	--db --help --json --status
+project resolve	--cwd --db --help --json
+project update	--db --description --help --json --name --path --status
+repo	--db --help --json
+repo add	--db --default-branch --help --json --name --path --project --remote --visibility
+repo list	--db --help --json --project --visibility
+repo remove	--db --force --help --json
+repo show	--db --help --json
+repo update	--db --default-branch --help --json --path --project --remote --visibility
+search	--db --docs-only --docs-root --help --json --tasks-only
+task	--db --help --json
+task create	--assigned-to --created-by --db --description --help --json --parent-id --priority --project-id --repo --title
+task get	--db --help --id --json
+task list	--assigned-to --db --format --group --help --json --parent-id --priority --project-id --repo --status --tree
+task update	--assigned-to --db --description --help --id --json --parent-id --priority --project-id --repo --status --title

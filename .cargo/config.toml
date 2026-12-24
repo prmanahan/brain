@@ -1,0 +1,30 @@
+# Faster dev builds via lld linker.
+# lld must be installed (e.g., via llvm package).
+# On macOS: `brew install llvm` then add to PATH.
+# On Debian/Ubuntu: `apt install lld`.
+[target.x86_64-unknown-linux-gnu]
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]
+
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]
+
+[target.aarch64-apple-darwin]
+# lld on Apple Silicon via Homebrew llvm:
+#   brew install llvm
+#   export PATH="/opt/homebrew/opt/llvm/bin:$PATH"
+# Uncomment when lld is available:
+# rustflags = ["-C", "link-arg=-fuse-ld=lld"]
+
+# Static musl targets, linked by the toolchain's own `rust-lld` rather than the
+# default `cc` driver. rustc already supplies the musl CRT objects, but with `cc`
+# as the link driver the link breaks when host and target arch differ. `ld.lld`
+# and `link-self-contained = yes` are the stable spellings; `gnu-lld-cc` and
+# `+linker` need `-Z unstable-options`.
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld", "-C", "link-self-contained=yes"]
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld", "-C", "link-self-contained=yes"]

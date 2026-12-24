@@ -1,0 +1,26 @@
+[package]
+name = "brain-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+jiff = { workspace = true }
+toml = "0.8"
+# Direct use for the `O_NOFOLLOW` / `O_NONBLOCK` constants only; already in the
+# lock transitively, so no new package.
+libc = "0.2"
+walkdir = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

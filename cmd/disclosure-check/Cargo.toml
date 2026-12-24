@@ -1,0 +1,22 @@
+[package]
+name = "disclosure-check"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "disclosure-check"
+path = "main.rs"
+
+[dependencies]
+# The one place `regex` is used. Features: `std` plus the Unicode tables the
+# case-insensitive, Unicode-aware matching R-69 requires; no `perf` family.
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

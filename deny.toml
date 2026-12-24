@@ -1,0 +1,66 @@
+# cargo-deny configuration — license, advisory, and ban checks.
+# License tiers: green is allowed, yellow needs a per-crate exception, red is denied.
+# Schema version 2 — denies unknown/copyleft licenses implicitly.
+# Run: `cargo deny check`
+
+[graph]
+targets = []
+
+[licenses]
+version = 2
+# Don't warn when a license in `allow` isn't used by any dep — the list declares
+# policy, not present-day usage.
+unused-allowed-license = "allow"
+
+# Green tier — auto-proceed.
+# SPDX dual expressions ("MIT OR Apache-2.0") resolve automatically when at
+# least one of the listed licenses is in `allow`.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unlicense",
+    "CC0-1.0",
+    # Unicode-3.0 — permissive; required by `unicode-ident` (transitive dep of clap).
+    # Hit by any project using clap; tightening means removing clap.
+    "Unicode-3.0",
+    "Zlib",              # required by foldhash
+]
+
+# Yellow tier (LGPL, MPL-2.0) — add per-crate exceptions below after approval.
+# [[licenses.exceptions]]
+# name = "some-lgpl-crate"
+# version = "*"
+# allow = ["LGPL-2.1"]
+
+# Red tier (GPL, AGPL, SSPL) — denied implicitly (not in `allow`).
+
+[advisories]
+version = 2
+# An orphaned ignore fails the gate: an ignore that matches nothing in
+# Cargo.lock is reported by cargo-deny as an error.
+unused-ignored-advisory = "deny"
+ignore = []
+# Explicit, because cargo-deny's default for a yanked crate was not
+# verified. A yank is a maintainer saying "do not use this version".
+yanked = "deny"
+# Explicit, because the default `unsound` scope skips advisories such as
+# RUSTSEC-2026-0486 (rustix, via the tempfile dev-dependency); "all" covers
+# transitive crates.
+unsound = "all"
+# Explicit, broadest scope, so an unmaintained transitive crate fails the gate.
+unmaintained = "all"
+
+[bans]
+multiple-versions = "warn"
+wildcards         = "allow"
+
+# Without [sources], cargo-deny accepts a dependency from any registry or git host.
+[sources]
+unknown-registry = "deny"
+unknown-git      = "deny"
+allow-registry   = ["https://github.com/rust-lang/crates.io-index"]
+allow-git        = []
