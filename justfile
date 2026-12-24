@@ -29,7 +29,7 @@ default:
 # which the plugin repo consumes. Branch, primary checkout and cleanness are read at
 # the start for the skip decision; `publish` reads HEAD and cleanness again before the
 # release build and again just before the swap, and refuses on a change or a git error.
-# `scripts/test-ci-wiring.py` compares the bodies of ci, check and verify-smoke with an
+# `scripts/test-ci-wiring.py` compares the bodies of ci, check, verify-smoke and release-files with an
 # expected list (comment and blank lines aside), pins the whole
 # justfile settings object and the recipes' attributes, and is called twice, from the
 # body of ci and from step 7 of check, so each call is pinned by the other. If both calls
@@ -76,40 +76,8 @@ ci:
         recheck
         # A run that reaches here owns dist.new and dist.old; any left by a crash goes.
         rm -rf dist.new dist.old
-        cargo build --release --locked -p brain
-        mkdir dist.new
-        cp target/release/brain dist.new/brain
-        # R-15: the release binary must ignore BRAIN_INIT_TEST_SEAM, whatever its value. A build that kept debug assertions would honour a
-        # seam and make `init` exit 1 or abort here, so publish refuses before the swap. One run
-        # per seam value plus one invalid value, each in a fresh temp dir on a missing path. The
-        # check runs the staged binary, not a file: RUSTFLAGS and user cargo configuration change
-        # debug assertions without touching Cargo.toml.
-        for seam in abort-before-link build-fail link-eperm link-eexist not-a-seam; do
-            seamdir=$(mktemp -d) || die "mktemp -d failed"
-            seam_rc=0
-            seam_out=$(env -u BRAIN_DB_PATH HOME="$seamdir" BRAIN_INIT_TEST_SEAM="$seam" "$PWD/dist.new/brain" --json --db "$seamdir/seam.db" init) || seam_rc=$?
-            rm -rf "$seamdir"
-            [ "$seam_rc" = 0 ] || die "dist.new/brain exited $seam_rc with BRAIN_INIT_TEST_SEAM=$seam on a missing path: a release build must ignore the variable"
-            python3 -I -c 'import json, sys; assert json.loads(sys.argv[1])["outcome"] == "created"' "$seam_out" \
-                || die "dist.new/brain with BRAIN_INIT_TEST_SEAM=$seam did not report outcome created: $seam_out"
-        done
-        # cargo-cyclonedx has no output-directory flag: it writes into cmd/brain/, and
-        # the trap on EXIT removes that on every exit path.
-        cargo cyclonedx --describe binaries --format json -q
-        [ -f cmd/brain/brain_bin.cdx.json ] || die "cargo cyclonedx did not write cmd/brain/brain_bin.cdx.json"
-        mv cmd/brain/brain_bin.cdx.json dist.new/brain_bin.cdx.json
-        # One SBOM per workspace binary: the others are untracked and would fail the last recheck.
-        find cmd -maxdepth 2 -name '*_bin.cdx.json' -delete
-        # What is renamed in is what was checked: --version names this commit, the SBOM
-        # parses and names brain, and the smoke recipe passes against the staged binary.
-        version=$(dist.new/brain --version) || die "dist.new/brain --version failed"
-        re='^brain [^ ]+ \(([0-9a-f]{7,})\)$'
-        [[ $version =~ $re ]] || die "dist.new/brain --version is '$version', expected 'brain <version> (<sha>)'"
-        got=${BASH_REMATCH[1]}
-        [ "${start_sha#"$got"}" != "$start_sha" ] || die "dist.new/brain --version names $got, not a prefix of $start_sha"
-        python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d["bomFormat"] == "CycloneDX" and d["metadata"]["component"]["name"] == "brain"' dist.new/brain_bin.cdx.json \
-            || die "dist.new/brain_bin.cdx.json is not a CycloneDX document for brain"
-        just verify-smoke dist.new/brain
+        # R-73: the recipe the release workflow also calls builds and checks the two files.
+        just release-files dist.new
         # Rename-based swap: a reader in the gap, or after a crash in it, finds no
         # dist/ and refuses until the next green run.
         recheck
@@ -127,6 +95,63 @@ ci:
     sh scripts/check-hooks-installed.sh
     echo "just ci: gates green; secret-scan HELD"
     publish
+
+# ─── Release files ───────────────────────────────────────────────────────────
+# R-73: the one place that says what a good release binary is. It builds `brain` and its SBOM from
+# HEAD into `directory`, which must not exist yet, and checks both. A relative directory is resolved
+# from the repository root, where `just` runs a recipe. The release workflow and `ci`'s `dist/`
+# publish both call it. It refuses at the end if a tracked file, Cargo.lock included, changed during
+# the run: cargo-cyclonedx has no --locked. A run that fails leaves the directory as far as it got.
+release-files directory:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    die() { echo "release-files: $*" >&2; exit 1; }
+    dir={{quote(directory)}}
+    [ -n "$dir" ] || die "no directory named"
+    case $dir in /*) ;; *) dir=$PWD/$dir ;; esac
+    # -L too: -e is false for a dangling symlink.
+    [ ! -e "$dir" ] && [ ! -L "$dir" ] || die "$dir already exists"
+    st=$(git status --porcelain) || die "git status failed"
+    [ -z "$st" ] || die "the working tree has uncommitted changes"
+    head_sha=$(git rev-parse HEAD)
+    trap "find cmd -maxdepth 2 -name '*_bin.cdx.json' -delete" EXIT
+    cargo build --release --locked -p brain
+    mkdir "$dir"
+    cp target/release/brain "$dir/brain"
+    # R-15: the release binary must ignore BRAIN_INIT_TEST_SEAM, whatever its value. A build that kept debug assertions would honour a
+    # seam and make `init` exit 1 or abort here. One run per seam value plus one invalid value, each in a
+    # fresh temp dir on a missing path. The check runs the copied binary, not a file: RUSTFLAGS and user
+    # cargo configuration change debug assertions without touching Cargo.toml.
+    for seam in abort-before-link build-fail link-eperm link-eexist not-a-seam; do
+        seamdir=$(mktemp -d) || die "mktemp -d failed"
+        seam_rc=0
+        seam_out=$(env -u BRAIN_DB_PATH HOME="$seamdir" BRAIN_INIT_TEST_SEAM="$seam" "$dir/brain" --json --db "$seamdir/seam.db" init) || seam_rc=$?
+        rm -rf "$seamdir"
+        [ "$seam_rc" = 0 ] || die "$dir/brain exited $seam_rc with BRAIN_INIT_TEST_SEAM=$seam on a missing path: a release build must ignore the variable"
+        python3 -I -c 'import json, sys; assert json.loads(sys.argv[1])["outcome"] == "created"' "$seam_out" \
+            || die "$dir/brain with BRAIN_INIT_TEST_SEAM=$seam did not report outcome created: $seam_out"
+    done
+    # cargo-cyclonedx has no output-directory flag: it writes into cmd/brain/, and
+    # the trap on EXIT removes that on every exit path.
+    cargo cyclonedx --describe binaries --format json -q
+    [ -f cmd/brain/brain_bin.cdx.json ] || die "cargo cyclonedx did not write cmd/brain/brain_bin.cdx.json"
+    mv cmd/brain/brain_bin.cdx.json "$dir/brain_bin.cdx.json"
+    # One SBOM per workspace binary: the others are untracked and would leave the tree dirty.
+    find cmd -maxdepth 2 -name '*_bin.cdx.json' -delete
+    # --version names this commit, the SBOM parses and names brain, and the smoke recipe passes
+    # against the binary in the directory.
+    version=$("$dir/brain" --version) || die "$dir/brain --version failed"
+    re='^brain [^ ]+ \(([0-9a-f]{7,})\)$'
+    [[ $version =~ $re ]] || die "$dir/brain --version is '$version', expected 'brain <version> (<sha>)'"
+    got=${BASH_REMATCH[1]}
+    [ "${head_sha#"$got"}" != "$head_sha" ] || die "$dir/brain --version names $got, not a prefix of $head_sha"
+    python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d["bomFormat"] == "CycloneDX" and d["metadata"]["component"]["name"] == "brain"' "$dir/brain_bin.cdx.json" \
+        || die "$dir/brain_bin.cdx.json is not a CycloneDX document for brain"
+    just verify-smoke "$dir/brain"
+    # Last: the SBOM step runs without --locked, so this is what says the files came from HEAD as
+    # committed. Untracked files are left out, since `directory` may lie inside the repository.
+    changed=$(git status --porcelain --untracked-files=no) || die "git status failed"
+    [ -z "$changed" ] || die "a tracked file changed during the run: $changed"
 
 # The outsider gate, in the order a failure is cheapest to read. Each
 # line is its own shell and `just` stops at the first one that fails. `--locked` is on every

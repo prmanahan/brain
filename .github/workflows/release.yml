@@ -1,0 +1,219 @@
+name: Release
+
+# R-72 to R-77. A pushed tag releases; a manual start is a rehearsal, which builds and never publishes.
+# `scripts/test-ci-wiring.py` pins this whole file, so a change here changes the pin there too.
+on:
+  push:
+    tags: ['v**']
+  workflow_dispatch:
+
+# Each job asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Runs this repository's and its dependencies' code, so it may not publish.
+  build:
+    name: build
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # The tag check needs full history and origin/main.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Before anything is built. Besides the checkout, the one step given the run's token. An event and
+      # ref not listed here is a refusal; only a rehearsal on a branch other than main skips the check.
+      - name: Check the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "${GITHUB_EVENT_NAME}:${GITHUB_REF}" in
+            push:refs/tags/*) sh scripts/check-release-tag.sh ;;
+            workflow_dispatch:refs/heads/main) sh scripts/check-release-tag.sh --rehearsal ;;
+            workflow_dispatch:refs/heads/*) echo "tag check skipped: a rehearsal on ${GITHUB_REF}, not main" ;;
+            *) echo "refused: no release run for ${GITHUB_EVENT_NAME} on ${GITHUB_REF}" >&2; exit 1 ;;
+          esac
+
+      # rustup reads the channel and components from rust-toolchain.toml.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      # The same version and checksum as ci.yml.
+      - name: Install just (verified)
+        env:
+          JUST_VERSION: 1.59.0
+          JUST_TARGET: aarch64-apple-darwin
+          JUST_SHA256: 6574cea774ed4cae12e24b6aa11857de33e80dab4667cf628fd5840df96a2a9d
+        run: |
+          set -euo pipefail
+          asset="just-${JUST_VERSION}-${JUST_TARGET}.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "${RUNNER_TEMP}/${asset}" \
+            "https://github.com/casey/just/releases/download/${JUST_VERSION}/${asset}"
+          echo "${JUST_SHA256}  ${RUNNER_TEMP}/${asset}" | shasum -a 256 -c -
+          mkdir -p "${RUNNER_TEMP}/just-bin"
+          tar -xzf "${RUNNER_TEMP}/${asset}" -C "${RUNNER_TEMP}/just-bin" just
+          echo "${RUNNER_TEMP}/just-bin" >> "${GITHUB_PATH}"
+
+      # The same version and checksum as ci.yml.
+      - name: Install cargo-deny (verified)
+        env:
+          DENY_VERSION: 0.19.0
+          DENY_TARGET: aarch64-apple-darwin
+          DENY_SHA256: a22f2023c06f3eefd099a5d42dd828fd4fa74d1e1c167bd1dbc3cf59ad62ded0
+        run: |
+          set -euo pipefail
+          name="cargo-deny-${DENY_VERSION}-${DENY_TARGET}"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "${RUNNER_TEMP}/${name}.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/${name}.tar.gz"
+          echo "${DENY_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | shasum -a 256 -c -
+          mkdir -p "${RUNNER_TEMP}/deny-bin"
+          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}/deny-bin" --strip-components=1 "${name}/cargo-deny"
+          echo "${RUNNER_TEMP}/deny-bin" >> "${GITHUB_PATH}"
+
+      # The version is the one README.md lists. The hash is the publisher's .sha256 file for the
+      # cargo-cyclonedx 0.5.9 release; a mismatch fails the step.
+      - name: Install cargo-cyclonedx (verified)
+        env:
+          CDX_VERSION: 0.5.9
+          CDX_TARGET: aarch64-apple-darwin
+          CDX_SHA256: 4c53dfa21e70b65bf7f8d2592aadde3bcb02c1a40b6ec63b877e5ca65a29e180
+        run: |
+          set -euo pipefail
+          name="cargo-cyclonedx-${CDX_TARGET}"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "${RUNNER_TEMP}/${name}.tar.xz" \
+            "https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-${CDX_VERSION}/${name}.tar.xz"
+          echo "${CDX_SHA256}  ${RUNNER_TEMP}/${name}.tar.xz" | shasum -a 256 -c -
+          mkdir -p "${RUNNER_TEMP}/cdx-bin"
+          tar -xJf "${RUNNER_TEMP}/${name}.tar.xz" -C "${RUNNER_TEMP}/cdx-bin" --strip-components=1 "${name}/cargo-cyclonedx"
+          echo "${RUNNER_TEMP}/cdx-bin" >> "${GITHUB_PATH}"
+
+      # ci.yml's result may be old; advisories are not.
+      - name: Check dependencies
+        run: cargo deny check
+
+      - name: Build and check the release files
+        run: just release-files "${RUNNER_TEMP}/release"
+
+      - name: Name the program and write SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}/release"
+          mv brain brain-aarch64-apple-darwin
+          shasum -a 256 brain-aarch64-apple-darwin brain_bin.cdx.json > SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
+
+      - name: Hand the files over
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            ${{ runner.temp }}/release/brain-aarch64-apple-darwin
+            ${{ runner.temp }}/release/brain_bin.cdx.json
+            ${{ runner.temp }}/release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+  # Holds the permission to publish, so it checks out nothing and runs only the runner's own tools and
+  # the lines below. What `build` hands over is data: checked and uploaded, never run.
+  publish:
+    name: publish
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Fetch the handover
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --name release --dir "${RUNNER_TEMP}/handover"
+
+      - name: Check the three files
+        run: |
+          set -euo pipefail
+          die() { echo "publish: $*" >&2; exit 1; }
+          cd "${RUNNER_TEMP}/handover"
+          shopt -s nullglob dotglob
+          entries=(*)
+          [ "${#entries[@]}" -eq 3 ] || die "the handover holds ${#entries[@]} entries, expected 3: ${entries[*]}"
+          for f in SHA256SUMS brain-aarch64-apple-darwin brain_bin.cdx.json; do
+            [ -f "$f" ] && [ ! -L "$f" ] || die "$f is missing or not a plain file"
+          done
+          mapfile -t lines < SHA256SUMS
+          [ "${#lines[@]}" -eq 2 ] || die "SHA256SUMS holds ${#lines[@]} lines, expected 2"
+          form='^[0-9a-f]{64}  (brain-aarch64-apple-darwin|brain_bin\.cdx\.json)$'
+          names=()
+          for l in "${lines[@]}"; do
+            [[ $l =~ $form ]] || die "SHA256SUMS holds a line of another form: $l"
+            names+=("${BASH_REMATCH[1]}")
+          done
+          [ "${names[0]}" != "${names[1]}" ] || die "SHA256SUMS names ${names[0]} twice"
+          shasum -a 256 -c SHA256SUMS
+
+      # The tag and commit are GitHub's run context, never anything `build` said.
+      - name: Check the tag still names the commit and has no release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          die() { echo "publish: $*" >&2; exit 1; }
+          tag=${GITHUB_REF_NAME}
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the tag is not of the form vX.Y.Z: $tag"
+          named=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${tag}" --jq .sha)
+          [ "$named" = "${GITHUB_SHA}" ] || die "tag $tag names $named, not ${GITHUB_SHA}"
+          # Drafts are listed to a token that may write contents.
+          releases=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[] | [.tag_name, .draft, .html_url] | @tsv')
+          while IFS=$'\t' read -r name draft url; do
+            [ "$name" != "$tag" ] || die "a release for $tag already exists (draft: $draft), left as it is: $url"
+          done <<< "$releases"
+
+      # A draft first, with every file, and no target commit: the tag must already exist.
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}/handover"
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft --verify-tag \
+            --title "brain ${GITHUB_REF_NAME#v}" \
+            --notes "brain ${GITHUB_REF_NAME#v} for Macs with Apple silicon, built from commit ${GITHUB_SHA}. README.md says how to download and check it." \
+            ./brain-aarch64-apple-darwin ./brain_bin.cdx.json ./SHA256SUMS
+
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false --tag "${GITHUB_REF_NAME}" --verify-tag
+
+      - name: Read the release back
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          die() { echo "publish: $*" >&2; exit 1; }
+          state=$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json isDraft,isImmutable --jq '[.isDraft, .isImmutable] | @tsv')
+          [ "$state" = $'false\ttrue' ] || die "the release reads back as draft, immutable = $state, expected false, true"
+          named=$(gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${GITHUB_REF_NAME}" --jq .sha)
+          [ "$named" = "${GITHUB_SHA}" ] || die "tag ${GITHUB_REF_NAME} now names $named, not ${GITHUB_SHA}"
