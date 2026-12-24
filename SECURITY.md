@@ -65,4 +65,5 @@ promised.
 
 ## Supported versions
 
-Only `main` is supported. There are no released versions and no backports.
+Only the newest release and `main` are supported. A fix comes as a new release; an older release is
+not patched.

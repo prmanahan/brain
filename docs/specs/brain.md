@@ -2,11 +2,11 @@
 
 ## Purpose
 
-What the `brain` command line, its database and this repository's checks do. brain is a task tracker that works with puck, a Claude Code plugin: puck's setup runs `brain init`, and puck's hooks read brain's exit statuses, so both are contracts.
+What the `brain` command line, its database and this repository's checks do, and how brain is released. brain is a task tracker that works with puck, a Claude Code plugin: puck's setup runs `brain init`, and puck's hooks read brain's exit statuses, so both are contracts.
 
 Requirement ids (`R-N`) and acceptance rows (`AIS-N`) are cited from code and tests. An id is never renumbered or reused, and the numbering has gaps.
 
-**Terms.** Base schema: the statements in `migrations/base-schema.sql`. Ledger: the table `schema_migrations`, one row per schema version. Current: R-9. "No write" and "unchanged" cover a file's bytes, those of its `-wal`, `-shm` and `-journal` siblings where present, and the parent directory's list of entry names. A known gap is a limitation that was weighed and accepted.
+**Terms.** Base schema: the statements in `migrations/base-schema.sql`. Ledger: the table `schema_migrations`, one row per schema version. Current: R-9. "No write" and "unchanged" cover a file's bytes, those of its `-wal`, `-shm` and `-journal` siblings where present, and the parent directory's list of entry names. A known gap is a limitation that was weighed and accepted. Release: a numbered version of brain and its files on this repository's GitHub releases page; once published, the files never change, and a fix gets a new number.
 
 ## Requirements
 
@@ -71,9 +71,9 @@ The exit statuses and codes below are normative here and summarised in `## API C
   - `link-eexist`: the link step fails as with `EEXIST` while the target stays absent;
   - `build-fail`: the build fails after the temporary file is created.
 
-  Unset or empty means no seam. Seam handling SHALL be compiled only into builds with debug assertions; a release build SHALL NOT read the variable. The seam-bearing binary is `target/debug/brain`, built by `cargo build --locked`, which the integration tests also run; the release binary is `dist/brain`. In a build that honours seams, any other value SHALL make `init` refuse with `INIT_REFUSED`, naming the variable, before creating anything. No value SHALL change a classification, the bytes published, or a success outcome.
+  Unset or empty means no seam. Seam handling SHALL be compiled only into builds with debug assertions; a release build SHALL NOT read the variable. The seam-bearing binary is `target/debug/brain`, built by `cargo build --locked`, which the integration tests also run; the release binary is the one `just release-files` builds (R-73). In a build that honours seams, any other value SHALL make `init` refuse with `INIT_REFUSED`, naming the variable, before creating anything. No value SHALL change a classification, the bytes published, or a success outcome.
   - **Known gap.** The `abort-before-link` seam ends `init` by `SIGABRT`, so on macOS each run of it writes a crash report to the user's `~/Library/Logs/DiagnosticReports`, which can push out real ones.
-  - Acceptance: in the test build, each seam value drives the criterion that names it (for `abort-before-link`, the process ends by `SIGABRT`, the target is absent and the temporary file exists); `BRAIN_INIT_TEST_SEAM=other` on a missing path exits 1 with `INIT_REFUSED` and leaves the directory's entry list unchanged; every other command ignores the variable. `just ci`'s `dist/` publish runs the staged release binary once for each of the four values and one value outside the set, each in a fresh temporary directory on a missing path, and refuses unless every run exits 0 with `outcome` `created`. It tests the binary because `RUSTFLAGS` and user cargo configuration can turn debug assertions on without touching a tracked file.
+  - Acceptance: in the test build, each seam value drives the criterion that names it (for `abort-before-link`, the process ends by `SIGABRT`, the target is absent and the temporary file exists); `BRAIN_INIT_TEST_SEAM=other` on a missing path exits 1 with `INIT_REFUSED` and leaves the directory's entry list unchanged; every other command ignores the variable. `just release-files` runs the release binary it built once for each of the four values and one value outside the set, each in a fresh temporary directory on a missing path, and refuses unless every run exits 0 with `outcome` `created`. It tests the binary because `RUSTFLAGS` and user cargo configuration can turn debug assertions on without touching a tracked file.
 
 ### Group C: Schema, ledger and `migrate`
 
@@ -152,16 +152,16 @@ The exit statuses and codes below are normative here and summarised in `## API C
 
 - **R-32** `just check` SHALL be the gate anyone can run and SHALL NOT run `puck`; `just ci` SHALL be the gate run before landing, except for a documentation-only change, which runs the checks CLAUDE.md's Merge posture names.
   - **`just check`** runs, in order: 1. the format check; 2. `cargo clippy` over the whole workspace under `-D warnings`; 3. the tests, under R-30's sentinel check; 4. `cargo deny check`; 5. the process-globals check over `cmd/brain/tests`, with a floor on the number of files it finds; 6. that check's own test; 7. `scripts/test-ci-wiring.py`; 8. the hook test suites, without their install check; 9. `cargo build`; 10. `verify-smoke`; 11. `disclosure-check` (R-69). Every `cargo clippy`, `cargo test`, `cargo build` and `cargo run` it runs takes `--locked`. It has one parameter, empty by default, which it passes to step 11.
-  - **`just ci`** runs, in order: `scripts/test-ci-wiring.py`; `just check` with `--require-terms` as that parameter; `puck floor check`; the hook-installation check (`scripts/check-hooks-installed.sh`); and the `dist/` publish, which writes the release binary and its SBOM for the puck plugin to package, and only on a clean `main` in the primary checkout.
+  - **`just ci`** runs, in order: `scripts/test-ci-wiring.py`; `just check` with `--require-terms` as that parameter; `puck floor check`; the hook-installation check (`scripts/check-hooks-installed.sh`); and the `dist/` publish, which puts the files `just release-files` makes (R-73) in `dist/` for the puck plugin to package, and only on a clean `main` in the primary checkout.
   - **`verify-smoke`** asserts the status-3 refusal on a missing database first, then builds its database with `brain init` and runs `migrate`, `task create` and `task get` on it.
   - **The hook-installation check** passes only when `git config --get core.hooksPath` exits 0 and prints `.githooks` or the primary checkout's absolute `.githooks`, and `pre-commit` and `commit-msg` are executable there. An unset value and any git error fail it.
-  - Acceptance: `just check` exits 0 in a fresh clone on macOS on Apple silicon with an empty HOME, `RUSTUP_HOME` and `CARGO_HOME` naming a toolchain install, only README.md's prerequisites and the system directories on `PATH`, `DISCLOSURE_TERMS` unset and no `puck`; `scripts/test-ci-wiring.py` pins the bodies of `check`, `ci` and `verify-smoke` and fails on any change to them; with HEAD holding a file `disclosure-check` reports, `just ci` exits non-zero and names it; with `core.hooksPath` unset, or with the git configuration unparseable, `just ci` exits non-zero and names the hook-installation check.
+  - Acceptance: `just check` exits 0 in a fresh clone on macOS on Apple silicon with an empty HOME, `RUSTUP_HOME` and `CARGO_HOME` naming a toolchain install, only README.md's prerequisites and the system directories on `PATH`, `DISCLOSURE_TERMS` unset and no `puck`; `scripts/test-ci-wiring.py` pins the bodies of `check`, `ci`, `verify-smoke` and `release-files` and fails on any change to them; with HEAD holding a file `disclosure-check` reports, `just ci` exits non-zero and names it; with `core.hooksPath` unset, or with the git configuration unparseable, `just ci` exits non-zero and names the hook-installation check.
 - **R-33** README.md's prerequisites list SHALL carry the exact versions of `just` and `cargo-deny`, each once, as a line consisting of `- ` followed by a backticked string equal to the first line the tool prints for `just --version` or `cargo deny --version`.
   - Acceptance: with the listed versions installed, each tool's printed first line equals exactly one README.md list line's backticked string.
 - **R-49** README.md SHALL say in its first 20 lines that brain is meant to work with puck and isn't a standalone tracker. Its section headed "Getting started", whose name other tools point at, SHALL hold shell blocks that build brain, create the git repository `[file].root` names, with a commit on `main` made under a repository-local git identity, write both `[database].path` and `[file].root` into `brain.toml`, and run `brain init`. README.md SHALL say that the `brain file` commands need `CLAUDE_CODE_SESSION_ID`.
   - Acceptance: the blocks, run in order in one shell from the root of a fresh clone with an empty HOME, each exit 0; afterwards the `brain.toml` they wrote names a `[file].root` for which `git -C <it> rev-parse --verify refs/heads/main` succeeds.
 - **R-51** CLAUDE.md SHALL state the same `--min-files` value the justfile passes to the process-globals check, and SHALL record this repository's departures from Rust, each with its reason.
-  - Acceptance: `scripts/test-ci-wiring.py` fails when the two values differ; CLAUDE.md names `.githooks/`, `scripts/check-hooks-installed.sh`, `scripts/check-test-sentinels.py` and `scripts/check-spawn-guard.py` as departures.
+  - Acceptance: `scripts/test-ci-wiring.py` fails when the two values differ; CLAUDE.md names `.githooks/`, `scripts/check-hooks-installed.sh`, `scripts/check-release-tag.sh`, `scripts/check-test-sentinels.py` and `scripts/check-spawn-guard.py` as departures.
 - **R-62** CLAUDE.md SHALL hold, as a whole line, `Dispatched agents never push, add a remote, or open or merge a pull request. Once the gate is green, the lead pushes the branch, opens the pull request and merges it (the puck:merge skill, GitHub case); no force-push and no direct push to main.`.
   - Acceptance: `scripts/test-ci-wiring.py` fails when the line is missing or is only part of a longer line.
 - **R-70** `.github/workflows/ci.yml` SHALL run `just check`, and not `just ci`, on pull requests, on pushes to `main` and on a weekly schedule, on Linux and macOS, with `contents: read` permission and no secrets. It SHALL install `just` and `cargo-deny` at the versions README.md lists, each verified by checksum, and SHALL pin every action by full commit SHA.
@@ -190,6 +190,43 @@ The exit statuses and codes below are normative here and summarised in `## API C
     - each refusal listed above exits 2, with nothing from the terms file or the matched path in stdout or stderr and with stderr not empty; the four about a terms-file line hold `terms line 3` when line 3 is the broken one;
     - a clean fixture of three files and a terms file of two classes prints `classes: 2, files: 3, non-utf8: 0`; with `DISCLOSURE_TERMS` unset it exits 0 and prints `terms: SKIPPED`, and with `--require-terms` it exits 2;
     - `cargo tree --locked -p brain --prefix none` prints no line starting `regex v`, and the same command with `-p disclosure-check` prints one.
+
+### Group J: Releases
+
+- **R-71** A release SHALL be one version `X.Y.Z`, the version in `Cargo.toml`, published on GitHub under the tag `vX.Y.Z` with exactly these files, besides the source archives GitHub adds to every release:
+  - `brain-aarch64-apple-darwin`: the program, for Macs with Apple silicon. It is a bare file, not an archive, so the file that is checksummed is the file that runs. A download has no execute bit; whoever installs it sets one.
+  - `brain_bin.cdx.json`: the program's software bill of materials (SBOM), in CycloneDX form.
+  - `SHA256SUMS`: one line for each of the other two, in the form `shasum -a 256 -c` reads. It catches a damaged download. It does not prove where the files came from, since anyone able to replace the program could replace it too.
+  - Acceptance: the release lists exactly those three names; with them downloaded to an empty directory, `shasum -a 256 -c SHA256SUMS` exits 0 and reports two files `OK`; `file` calls the program a Mach-O arm64 executable; after `chmod +x`, its `--version` prints `brain X.Y.Z (<sha>)`, where `<sha>` begins the id of the commit the tag names.
+- **R-72** Pushing a tag whose name starts with `v` SHALL start `.github/workflows/release.yml`, the only workflow that publishes. Before anything is built, `scripts/check-release-tag.sh` SHALL refuse the tag, saying why, unless all of these hold: the tag has the form `vX.Y.Z`; `X.Y.Z` is the version in `Cargo.toml`; the commit is on `main`; and `.github/workflows/ci.yml` succeeded on that commit. For the last it SHALL confirm on the run GitHub returns that the workflow, the commit id, the event (`push`), the branch (`main`) and the conclusion (`success`) are the ones asked for. It reads the run's overall conclusion, not a list of job names, so a job added there later counts too. Any error SHALL be a refusal. The tag name SHALL reach scripts through the environment, never as part of the script's text.
+  - **Known gap.** GitHub runs the workflow as it stands in the tagged commit, or in the branch started by hand (R-77). These checks, and the pin in R-74, stop a mistake, not someone who can push and edits the workflow there.
+  - Acceptance: `scripts/test-ci-wiring.py` runs the script in scratch repositories with a stand-in `gh`. It exits 0 when all four hold, and non-zero, naming the reason, for each one that does not; for a `ci.yml` run that is missing, unfinished, cancelled or failed; for a green run of another workflow, another branch or another commit, or one started by a pull request or the schedule; and for a `git` or `gh` that fails.
+- **R-73** `just release-files <directory>` SHALL build the release binary and its SBOM from HEAD into a directory that does not exist yet, and SHALL refuse a working tree with uncommitted changes. The binary is built with `--locked`; the SBOM step runs after that build, since `cargo-cyclonedx` has no such flag, and the recipe SHALL refuse if `Cargo.lock` or any tracked file has changed by the end. It SHALL exit non-zero unless the binary in that directory ignores the test seam (R-15), names HEAD's commit in `--version` and passes `verify-smoke` (R-32), and the SBOM is a CycloneDX document for `brain`. The release workflow and `just ci`'s `dist/` publish SHALL both call it, so one recipe says what a good release binary is.
+  - The `dist/` publish is temporary. It stays while puck packages brain from `dist/`; once puck packages a release instead, the publish is removed and this recipe stays.
+  - Acceptance: in a fresh clone on Apple silicon it exits 0 and the directory holds exactly `brain` and `brain_bin.cdx.json`; it exits non-zero, building nothing, when the directory exists and when a tracked file is changed; with debug assertions turned on through `RUSTFLAGS` it exits non-zero and names the seam variable.
+- **R-74** The release workflow SHALL have two jobs, so that no code from this repository or from a dependency ever runs with permission to publish.
+  - **`build`** has `contents: read` and `actions: read`, and runs on an Apple silicon runner whose label names a macOS version. It checks the tag, runs `cargo deny check`, since the result in `ci.yml` may be old, and `just release-files`, gives the program its release name, writes `SHA256SUMS` and hands the three files over. Only the checkout and the tag check receive the run's token, and the checkout does not keep it.
+  - **`publish`** needs `build`, runs only when the event is a push and the ref is a tag, and has `contents: write` and `actions: read`. It checks out nothing, runs no action and no file from this repository or the handover, and uses only tools already on the runner.
+  - The workflow SHALL use no secret other than the run's token, and SHALL restore no cache. Its only actions are `actions/checkout` and `actions/upload-artifact`, which passes files from one job to the next, each pinned by full commit SHA. Every tool it downloads itself SHALL be checked against a checksum in the workflow; the Rust toolchain comes through `rustup`, which does its own checking.
+  - Acceptance: `scripts/test-ci-wiring.py` pins the whole text of `release.yml` and of `ci.yml` (R-70), and fails on any change to either and on any other file in `.github/workflows/`. This is proved on copies with a third workflow file added, and with, in `release.yml`, the tag check removed, `publish`'s `needs` removed, its event condition removed, and a write permission added to `build`.
+- **R-75** `publish` SHALL take the tag and commit from GitHub's run context, not from `build`, and any error SHALL stop it. In order, it refuses unless the handover holds exactly R-71's three files, `SHA256SUMS` names exactly the other two and both match; refuses unless the tag still names the commit; refuses unless a successful listing of releases, drafts included, shows none for the tag; creates a draft with every file, passing no target commit; publishes the draft in a separate call; and reads back that the release is immutable and the tag still names the commit.
+  - These refusals are written in the workflow itself, because `publish` runs no repository file. R-74's pin keeps their text; they are checked by reading it, and no test runs them.
+  - GitHub's release immutability, a repository setting, is what keeps the files unchanged. It covers only releases published while it is on: their files cannot be changed or deleted, their tag cannot be moved or deleted, and the tag name cannot be used again even if the release is deleted. A draft has no such protection.
+  - A published release SHALL NOT be deleted; a bad one is followed by a higher number. The one exception is a release that reads back as not immutable: it is deleted. In every case a published number SHALL NOT be used again.
+  - Acceptance: for a published release, `gh release view vX.Y.Z --json isImmutable` reports `true`, and `gh release verify-asset vX.Y.Z brain-aarch64-apple-darwin` exits 0 on the downloaded program.
+- **R-76** A run that stops before the draft is published SHALL leave no published release; a draft can remain. The run's files can still be downloaded from the run by signed-in GitHub users, and are kept at least 30 days so that `publish` can be re-run. Recovery depends on the fault:
+  - **Outside the commit** (no Mac runner free, a GitHub error, or a cancelled or red `ci.yml` run whose log shows the fault was GitHub's): clear it, delete any draft, and re-run the failed job.
+  - **In the commit or the tag** (the workflow, a script, the recipe, a red `ci.yml` run with a cause in the code, the wrong commit): fix it on `main`, delete any draft and the unpublished tag, and tag the right commit with the same number. The maintainer's go is given again, because it names the commit.
+  - **Only the read-back failed, after publishing:** the lead repeats it by hand: the two commands in R-75's acceptance, and the commit the tag on GitHub resolves to (an annotated tag followed to its commit) compared with the commit the go named. The job is not re-run.
+  - Outside R-75's exception, only a release GitHub reports as a draft SHALL be deleted, and never with an option that also deletes the tag.
+  - Acceptance: the draft exercise in `## First real run` is seen to do what it says.
+- **R-77** The release workflow SHALL also start by hand, on any branch, as a rehearsal that runs `build` and never `publish`. On `main` it runs the tag check too, on `v` followed by the version in `Cargo.toml` and on HEAD; on another branch, and only there, the tag check is skipped. A manual start on a tag is refused. A rehearsal does not prove `publish` or immutability.
+  - Acceptance: a rehearsal on `main` ends green with the tag check run and `publish` skipped; its artifact holds the three files, which pass R-71's checksum and `--version` checks; and the repository has no new release, draft or tag.
+- **R-78** Three documents SHALL cover releases:
+  - README.md, outside "Getting started" (R-49): how to download a release, check it and run it, and which Macs it is for. Its prerequisites name the exact version of `cargo-cyclonedx`, the SBOM generator, as needed only for `just release-files`; the workflow uses the same version.
+  - SECURITY.md: only the newest release and `main` are supported, and a fix comes as a new release.
+  - CLAUDE.md, a short section headed "Releasing", in this order: the maintainer's go, naming the version and the commit; the lead confirms that `gh api repos/{owner}/{repo}/immutable-releases` reports immutability on; the lead pushes the tag; the lead confirms that a run started.
+  - Acceptance: README.md's commands, run in order in an empty directory on an Apple silicon Mac, end with `brain --version` printing the release's version; SECURITY.md no longer says there are no released versions; CLAUDE.md's section holds the four steps in order.
 
 ## Acceptance invocation set
 
@@ -236,7 +273,9 @@ These leaves are part of the surface (R-24) and are left out of this set: `proje
 - **Upgrading a database from before version 31.** `migrate` refuses it (R-17).
 - **Refusing foreign databases** in commands other than `init` and `migrate` (R-56, known gap).
 - **Use without puck.** Callers other than puck get no compatibility promise.
-- **Release artifacts, versioning and crates.io publishing.** brain is built from source.
+- **Release files for anything but Macs with Apple silicon.** Elsewhere brain is built from source. The program's file name carries the platform, so another one can be added beside it.
+- **Homebrew, crates.io and automatic updates.**
+- **Apple signing and notarization, and GitHub build provenance** (`## Release threat model`, known gaps).
 - **Platforms other than macOS on Apple silicon and x86-64 Linux**, for `just check`.
 - **A reliability target.** None is stated, because nothing collects the exit statuses callers see.
 
@@ -326,3 +365,47 @@ On a database with no `carrier_session_bindings` table, `carrier write`, and `ca
 ## Constraints
 
 - **WAL fixtures.** A normal close removes `-wal` and `-shm`, so a fixture that needs a WAL file with both siblings and no open connection copies the three files while a second connection holds the database open.
+
+## Release threat model
+
+A released program runs with all the rights of the person who runs puck. The boundary runs from this repository, through GitHub's build machine and releases page, to the download. GitHub itself is trusted: it runs the build, stores the files and enforces immutability.
+
+| Actor | What they could do | What stops or limits it |
+|---|---|---|
+| The maintainer's own slip, and a mis-driven agent (write) | Release the wrong commit or an untested one; change a published file | The tag check (R-72), the checks on the built program (R-73) and immutability (R-75). A green commit on `main` with the right version passes even if it is not the one meant, which is why the go names the commit (R-78) |
+| Publishers of the crates and tools brain is built from, the two GitHub actions included | Run code during the build that publishes something; put harmful code in the program | The build cannot publish (R-74). For harmful code, the committed `Cargo.lock`, `cargo deny` and checksums on tools catch only a changed file or a known advisory |
+| Passive readers and harvesters (read) | Read private paths or secrets out of the released files | The files are built on GitHub's machine and carry its paths, not a person's; the build is given no secret but a read-only token |
+| An outsider who gets the maintainer's GitHub account, or any credential with write access to this repository (**proposed, not yet signed into the risk register**) | Publish a release of their own; put code on `main` that ships in the next genuine one | The account's own sign-in protection, which nothing here can check, limits only a takeover of the account, not a stolen token or key. The files of a published release cannot change (R-75). puck takes only the version and checksum its own repository names, within the limits below |
+
+**Known gaps.**
+
+- **The maintainer's go is a rule, not a control.** Agents here can act with the maintainer's login, so GitHub cannot tell the two apart. A tag ruleset was rejected for that reason, and because immutability already locks a published tag.
+- **Anyone who can push here can publish a release by hand**, or through an edited workflow, without any of these checks.
+- **puck's pin has limits.** It helps only if the stolen credential cannot also write puck's repository. Whoever sets the pin takes the checksum from the release itself, so a release that was bad from the start is pinned as it is. Someone who follows README.md has no pin.
+- **Harmful code in a dependency or tool that has no advisory yet is not detected**, and would ship in a genuine release.
+- **Bad code on `main` that nobody notices ships too**, whether an intruder or a slip put it there. The release is genuine, so it passes every check here and puck's pin.
+- **Nothing proves how the program was built.** GitHub's automatic record of an immutable release covers its files, tag and commit, not the build. Build provenance is left out because nobody would verify it yet, and it needs another action and more permissions. Parked: it is raised at the review of RISK-0007, the entry proposed for the outsider above.
+- **The title and notes of a published release can still be edited**, and no check reads them.
+- **The program is not signed by Apple.** macOS blocks a copy downloaded with a web browser until its user allows it.
+- **It is tested on one macOS version**, the one `build` runs on.
+- **Deleting a whole release is forbidden (R-75), not prevented.** puck's download would then fail, so the loss would be noticed.
+- **An old release keeps its flaws.** A fix reaches a puck user only through a new release and a new pin in puck.
+
+## First real run
+
+First a rehearsal on `main` (R-77), once the workflow has landed there, since GitHub offers the manual start only then. Then release 0.1.0, attended, with the maintainer's go and immutability confirmed on (R-78). Before its tag is pushed, an empty draft release is made under `v0.1.0`; `publish` is seen to fail, naming the draft and leaving it as it was; the draft is deleted and the job re-run, and the release then appears with all its files (R-76). The channel has done its job when puck builds and passes its own gate with brain taken from that release, on a machine with no copy of this repository. The `dist/` publish stays on until then.
+
+## Decision levels
+
+For the release work (Group J). Level 3: recommend and wait for the maintainer's approval. Level 4: act and tell the maintainer at once. Level 5: act and report with the finished work.
+
+| Decision | Level | Answer or default |
+|---|---|---|
+| Publishing any release | 3 | Each needs the maintainer's go, naming the version and the commit |
+| Turning on release immutability | 3 | On, before 0.1.0 |
+| The fourth actor and the known gaps in `## Release threat model` | 3 | Sign both as written |
+| The next version number | 4 | Raise the last part; raise the middle part when a command, flag, exit status or the schema version changes |
+| Deleting an unpublished tag, or a release that reads back as not immutable | 4 | As R-75 and R-76 say |
+| Removing the `dist/` publish | 4 | Once puck packages a release (R-73) |
+| Deleting a draft and re-running a job | 5 | As R-76 says |
+| Release notes wording, time limits, artifact retention above 30 days | 5 | Builder's choice |

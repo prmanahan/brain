@@ -36,8 +36,10 @@ Work happens on a short-lived branch in a worktree and lands on `main`, the only
 branch, by a rebase-merged pull request. Local `main` is only ever fast-forwarded from origin. One
 delivery is one commit, and its message carries the task number. The gate runs in the worktree, on
 the branch rebased onto current `main`, before the branch is pushed. GitHub runs `just check` on
-pull requests, pushes to `main` and weekly, on Linux and macOS (`.github/workflows/ci.yml`); it is
-not a required check yet. A merge conflict or `[skip ci]` gives a pull request no run. GitHub does
+pull requests, pushes to `main` and weekly, on Linux and macOS (`.github/workflows/ci.yml`). Both
+`check (ubuntu-latest)` and `check (macos-latest)` must pass before a merge. When GitHub has no Mac
+runner free, the macOS job is cancelled after 15 minutes; re-run it. A merge conflict or
+`[skip ci]` gives a pull request no run. GitHub does
 not run `just ci`'s extra steps (the private terms, `puck floor check`, the hook-install check, the
 `dist/` publish), so those are local only. A pull request that touches `.github/`, `justfile`,
 `scripts/` or `.githooks/` supplies its own gate, so its green check is not evidence by itself; read
@@ -55,6 +57,18 @@ The repository is public: a commit message or pull request body carries no sessi
 private, and the only trailer is the co-author line.
 
 Dispatched agents never push, add a remote, or open or merge a pull request. Once the gate is green, the lead pushes the branch, opens the pull request and merges it (the puck:merge skill, GitHub case); no force-push and no direct push to main.
+
+## Releasing
+
+A release is published by `.github/workflows/release.yml` when a `vX.Y.Z` tag is pushed. In order:
+
+1. The maintainer gives the go, naming the version and the commit.
+2. The lead confirms that `gh api repos/{owner}/{repo}/immutable-releases` reports immutability on.
+3. The lead pushes the tag.
+4. The lead confirms that a run started.
+
+The tag check refuses a commit whose `ci.yml` run on `main` has not succeeded yet. R-76 in the spec
+says how to recover a failed run.
 
 ## Secret hooks
 
@@ -74,6 +88,8 @@ The default is Rust for anything this repository builds and runs. These are the 
   sibling project's shell secret hook, and are this repository's own copy, not a shared artifact.
   `scripts/check-hooks-installed.sh` is shell because it sources `.githooks/hooks-path.sh`, so the
   install check and the hooks share one reader and verdict.
+- **`scripts/check-release-tag.sh` is POSIX shell.** The release workflow runs it before anything
+  is installed or built, and it is a few `git` and `gh` calls, each of whose failure refuses.
 - **`scripts/check-test-sentinels.py` and its spawn guard `scripts/check-spawn-guard.py` are
   Python**, for consistency with the other `scripts/*.py` gate checks. The guard also has to run
   before any cargo build.
@@ -86,7 +102,9 @@ documentation-only change (see Merge posture). `check` holds no `puck`.
 `just check` runs steps 1 to 11, in order: format; `cargo clippy --locked` under
 `-D warnings`; `cargo test --locked`, run through `scripts/check-test-sentinels.py` (below); `cargo deny check` (needs `cargo-deny` installed); the
 process-globals check (`--min-files 25`, over `cmd/brain/tests`) and its test; `scripts/test-ci-wiring.py`, which pins
-the bodies of `check` and `ci`; the two hook suites in no-install-check mode
+the bodies of `check`, `ci`, `verify-smoke` and `release-files`, and the whole of `ci.yml` and `release.yml`, the only
+files `.github/workflows/` may hold, and runs the release tag
+check on scratch repositories (`scripts/release_tag_cases.py`); the two hook suites in no-install-check mode
 (`.githooks/test-pre-commit.sh`, `.githooks/test-commit-msg.sh`) and the hook edge suite
 (`scripts/test-hook-edge.py`, which has no install check and so no such mode); `cargo build
 --locked`; and a `verify-smoke` that runs the built `brain` on a temp database it builds with
@@ -102,7 +120,9 @@ from `PATH`), then the hook-installation check (`scripts/check-hooks-installed.s
 `git config --get core.hooksPath` must exit 0 and read `.githooks` or the primary checkout's absolute
 `.githooks`, and `pre-commit` and `commit-msg` must be executable there; an unset value or any git error
 fails), then the `dist/` publish, which runs only on a clean `main` in the primary checkout
-and prints `publish: skipped` anywhere else. `FLOOR secret-scan HELD` on every run is expected:
+and prints `publish: skipped` anywhere else. The publish puts in `dist/` what `just release-files <directory>`
+makes: the release binary and its SBOM, built from a clean HEAD and checked. That recipe needs
+`cargo-cyclonedx`, and the release workflow calls it too. `FLOOR secret-scan HELD` on every run is expected:
 puck's probe for it is not built, so the line is printed whether or not a hook is installed. This
 repository's secret detection is the hooks under `.githooks/`. `just install-hooks` turns them on.
 

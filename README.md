@@ -10,6 +10,7 @@ database. It also stores session notes and writes files into a git repository of
 - The Rust toolchain that `rust-toolchain.toml` pins, installed through rustup
 - `just 1.59.0`
 - `cargo-deny 0.19.0`
+- `cargo-cyclonedx` 0.5.9, only for `just release-files`
 - `python3`
 - `git`
 - A C compiler (on macOS, the Xcode Command Line Tools), because SQLite is built from source
@@ -55,6 +56,28 @@ brain init
 
 The `brain file` commands need `CLAUDE_CODE_SESSION_ID`, which Claude Code sets. Outside Claude
 Code, set it to any value without spaces, `/` or `..`.
+
+## Downloading a release
+
+Releases are for Macs with Apple silicon. On anything else, build brain from source as above.
+
+Run these in an empty directory:
+
+```sh
+base=https://github.com/prmanahan/brain/releases/latest/download
+curl --proto '=https' --tlsv1.2 -fsSLO "$base/brain-aarch64-apple-darwin"
+curl --proto '=https' --tlsv1.2 -fsSLO "$base/brain_bin.cdx.json"
+curl --proto '=https' --tlsv1.2 -fsSLO "$base/SHA256SUMS"
+shasum -a 256 -c SHA256SUMS && chmod +x brain-aarch64-apple-darwin && mv brain-aarch64-apple-darwin brain
+./brain --version
+```
+
+`shasum` must report both files `OK`. That shows they arrived undamaged, not who made them.
+`brain_bin.cdx.json` lists what the program is built from. Move `brain` to a directory on your
+`PATH`.
+
+The program isn't signed by Apple. If you download it with a web browser, macOS blocks it until
+you allow it in System Settings, under Privacy & Security.
 
 ## Exit status
 

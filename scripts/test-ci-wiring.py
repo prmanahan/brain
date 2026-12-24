@@ -21,14 +21,23 @@ It fails (exit 1) when, in the justfile beside it:
     `publish` (`check-puck`: those are `ci`'s steps, and an outsider has no `puck`); or
     `check`'s one parameter is not `require_terms`, empty by default, or step 11 does not
     interpolate exactly that parameter (`check-param`);
-  * the body of `verify-smoke` (shebang included) is not exactly its list;
-  * any of the three recipes carries an attribute or a prior, or the `verify-smoke`
-    parameter list is not `brain` defaulting to `target/debug/brain`
+  * the body of `verify-smoke` or `release-files` (shebang included) is not exactly its list, or
+    the line of `release-files` that takes its directory does not quote exactly that parameter
+    (R-73);
+  * any of the four recipes carries an attribute or a prior, the `verify-smoke` parameter list
+    is not `brain` defaulting to `target/debug/brain`, or the `release-files` parameter list is
+    not `directory` with no default
     (the dump does list attributes: confirmed with `[no-cd]`, `[confirm]`, `[group]`);
   * the dump's whole `settings` object is not equal to SETTINGS_EXPECTED, so an unknown
     key fails as well as a changed one, or the justfile holds any variable assignment,
     unexport, alias or module.
 Outside the justfile it also fails when:
+  * `.github/workflows/` does not hold exactly the files WORKFLOW_SHA256 names, each a plain file
+    with that SHA-256: a changed, missing or additional entry (`workflows`; R-74);
+  * README.md and release.yml do not each name one cargo-cyclonedx version, the same one
+    (`cdx-version`; R-78);
+  * `scripts/check-release-tag.sh`, run in scratch repositories with a stand-in `gh`, gives the
+    wrong verdict or reason on a case in scripts/release_tag_cases.py (`release-tag`; R-72);
   * `scripts/check-hooks-installed.sh`, run in scratch repositories, gives the wrong verdict on a case in
     hooks_check_cases() (`hooks-check`): unset, an unparseable config, wrong or trailing-slash or
     trailing-newline values, a `git` that prints `.githooks` and exits 3 (a value-only reader passes it),
@@ -66,10 +75,12 @@ What this does NOT pin:
   * Comment lines and blank lines in a recipe body are dropped before comparing (the
     shebang is kept). A comment is not executed; a quoted-string line starting
     with `#` would be, and would be dropped here unseen. `ci` and `check` hold none; neither
-    does `verify-smoke`.
-  * The expression inside a `{{ }}` is masked by `line_text` and not compared, so
-    `verify-smoke`'s default parameter expression in the body is not pinned.
-  * The bodies of `fmt`, `test` and `default`, which `ci` does not run, and
+    do `verify-smoke` and `release-files`.
+  * The expression inside a `{{ }}` is masked by `line_text` and not compared, so the
+    expression in `verify-smoke`'s `brain=` line is not pinned. The one in `release-files`'
+    `dir=` line is compared on its own.
+  * What the steps of the workflows do: the pins keep their text, and no test runs them.
+  * The bodies of `fmt`, `test`, `install-hooks` and `default`, which `ci` does not run, and
     anything the recipes call that is not named above: the other scripts under scripts/, `puck`,
     cargo and deny config. The sentinel script is pinned by text, not by behaviour.
   * The settings keys of a newer `just`: SETTINGS_EXPECTED is the object `just` 1.59.0
@@ -90,6 +101,7 @@ while it runs, but in those cases its red cannot change the gate's exit status.
 """
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -100,6 +112,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from harness_bounds import HARNESS_WALL_CLOCK_SECONDS  # noqa: E402
+import release_tag_cases  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -145,30 +158,7 @@ CI_BODY = [
     "    }",
     "    recheck",
     "    rm -rf dist.new dist.old",
-    "    cargo build --release --locked -p brain",
-    "    mkdir dist.new",
-    "    cp target/release/brain dist.new/brain",
-    "    for seam in abort-before-link build-fail link-eperm link-eexist not-a-seam; do",
-    '        seamdir=$(mktemp -d) || die "mktemp -d failed"',
-    "        seam_rc=0",
-    '        seam_out=$(env -u BRAIN_DB_PATH HOME="$seamdir" BRAIN_INIT_TEST_SEAM="$seam" "$PWD/dist.new/brain" --json --db "$seamdir/seam.db" init) || seam_rc=$?',
-    '        rm -rf "$seamdir"',
-    '        [ "$seam_rc" = 0 ] || die "dist.new/brain exited $seam_rc with BRAIN_INIT_TEST_SEAM=$seam on a missing path: a release build must ignore the variable"',
-    "        python3 -I -c 'import json, sys; assert json.loads(sys.argv[1])[\"outcome\"] == \"created\"' \"$seam_out\" \\",
-    '            || die "dist.new/brain with BRAIN_INIT_TEST_SEAM=$seam did not report outcome created: $seam_out"',
-    "    done",
-    "    cargo cyclonedx --describe binaries --format json -q",
-    '    [ -f cmd/brain/brain_bin.cdx.json ] || die "cargo cyclonedx did not write cmd/brain/brain_bin.cdx.json"',
-    "    mv cmd/brain/brain_bin.cdx.json dist.new/brain_bin.cdx.json",
-    "    find cmd -maxdepth 2 -name '*_bin.cdx.json' -delete",
-    '    version=$(dist.new/brain --version) || die "dist.new/brain --version failed"',
-    "    re='^brain [^ ]+ \\(([0-9a-f]{7,})\\)$'",
-    "    [[ $version =~ $re ]] || die \"dist.new/brain --version is '$version', expected 'brain <version> (<sha>)'\"",
-    "    got=${BASH_REMATCH[1]}",
-    '    [ "${start_sha#"$got"}" != "$start_sha" ] || die "dist.new/brain --version names $got, not a prefix of $start_sha"',
-    "    python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d[\"bomFormat\"] == \"CycloneDX\" and d[\"metadata\"][\"component\"][\"name\"] == \"brain\"' dist.new/brain_bin.cdx.json \\",
-    '        || die "dist.new/brain_bin.cdx.json is not a CycloneDX document for brain"',
-    "    just verify-smoke dist.new/brain",
+    "    just release-files dist.new",
     "    recheck",
     "    if [ -d dist ]; then mv dist dist.old; fi",
     '    [ ! -e dist ] || die "dist/ exists at the swap; refusing to nest dist.new into it"',
@@ -249,6 +239,54 @@ VERIFY_SMOKE_NODB_STATUS = '[ "$rc" = 1 ] || fail "$brain task list with no --db
 VERIFY_SMOKE_NODB_CODE = '    || fail "$brain task list with no --db did not report CONFIG_ERROR: $nodb"'
 VERIFY_SMOKE_MIGRATE = '"$brain" --db "$db" migrate >/dev/null || fail "$brain migrate exited non-zero"'
 VERIFY_SMOKE_PARAMS = [("brain", "target/debug/brain")]
+# R-73. The body holds no `#` line besides comments; "\0" marks the `{{ }}` interpolation, which
+# is compared whole as RELEASE_FILES_DIR.
+RELEASE_FILES_BODY = [
+    "#!/usr/bin/env bash",
+    "set -euo pipefail",
+    "die() { echo \"release-files: $*\" >&2; exit 1; }",
+    "dir=\0",
+    "[ -n \"$dir\" ] || die \"no directory named\"",
+    "case $dir in /*) ;; *) dir=$PWD/$dir ;; esac",
+    "[ ! -e \"$dir\" ] && [ ! -L \"$dir\" ] || die \"$dir already exists\"",
+    "st=$(git status --porcelain) || die \"git status failed\"",
+    "[ -z \"$st\" ] || die \"the working tree has uncommitted changes\"",
+    "head_sha=$(git rev-parse HEAD)",
+    "trap \"find cmd -maxdepth 2 -name '*_bin.cdx.json' -delete\" EXIT",
+    "cargo build --release --locked -p brain",
+    "mkdir \"$dir\"",
+    "cp target/release/brain \"$dir/brain\"",
+    "for seam in abort-before-link build-fail link-eperm link-eexist not-a-seam; do",
+    "    seamdir=$(mktemp -d) || die \"mktemp -d failed\"",
+    "    seam_rc=0",
+    "    seam_out=$(env -u BRAIN_DB_PATH HOME=\"$seamdir\" BRAIN_INIT_TEST_SEAM=\"$seam\" \"$dir/brain\" --json --db \"$seamdir/seam.db\" init) || seam_rc=$?",
+    "    rm -rf \"$seamdir\"",
+    "    [ \"$seam_rc\" = 0 ] || die \"$dir/brain exited $seam_rc with BRAIN_INIT_TEST_SEAM=$seam on a missing path: a release build must ignore the variable\"",
+    "    python3 -I -c 'import json, sys; assert json.loads(sys.argv[1])[\"outcome\"] == \"created\"' \"$seam_out\" \\",
+    "        || die \"$dir/brain with BRAIN_INIT_TEST_SEAM=$seam did not report outcome created: $seam_out\"",
+    "done",
+    "cargo cyclonedx --describe binaries --format json -q",
+    "[ -f cmd/brain/brain_bin.cdx.json ] || die \"cargo cyclonedx did not write cmd/brain/brain_bin.cdx.json\"",
+    "mv cmd/brain/brain_bin.cdx.json \"$dir/brain_bin.cdx.json\"",
+    "find cmd -maxdepth 2 -name '*_bin.cdx.json' -delete",
+    "version=$(\"$dir/brain\" --version) || die \"$dir/brain --version failed\"",
+    "re='^brain [^ ]+ \\(([0-9a-f]{7,})\\)$'",
+    "[[ $version =~ $re ]] || die \"$dir/brain --version is '$version', expected 'brain <version> (<sha>)'\"",
+    "got=${BASH_REMATCH[1]}",
+    "[ \"${head_sha#\"$got\"}\" != \"$head_sha\" ] || die \"$dir/brain --version names $got, not a prefix of $head_sha\"",
+    "python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d[\"bomFormat\"] == \"CycloneDX\" and d[\"metadata\"][\"component\"][\"name\"] == \"brain\"' \"$dir/brain_bin.cdx.json\" \\",
+    "    || die \"$dir/brain_bin.cdx.json is not a CycloneDX document for brain\"",
+    "just verify-smoke \"$dir/brain\"",
+    "changed=$(git status --porcelain --untracked-files=no) || die \"git status failed\"",
+    "[ -z \"$changed\" ] || die \"a tracked file changed during the run: $changed\"",
+]
+RELEASE_FILES_DIR = ["dir=", [["call", "quote", ["variable", "directory"]]]]
+RELEASE_FILES_PARAMS = [("directory", None)]
+# R-74: the only files .github/workflows/ may hold, each pinned whole.
+WORKFLOW_SHA256 = {
+    "ci.yml": "08e0d24dc7dddc93c0801dd515d65d76ec2cb55d03b2ef57220c56f0271e9123",
+    "release.yml": "2a3bca36470e37c62ef878c8e6a2cdc478b030a7a1216b4621cfbb8fcb79abc6",
+}
 # The whole `settings` object as `just` 1.59.0 dumps it (read from real
 # `just --dump --dump-format json` output), compared by equality: an unknown key fails.
 # `shell` is the key for `set shell := [...]`; `export` is `set export`.
@@ -281,7 +319,7 @@ SETTINGS_EXPECTED = {
     "windows_shell": None,
     "working_directory": None,
 }
-EXPECTED_RECIPES = ["ci", "check", "verify-smoke"]
+EXPECTED_RECIPES = ["ci", "check", "verify-smoke", "release-files"]
 
 
 class DumpError(Exception):
@@ -373,7 +411,7 @@ def violations(dump):
     if step11 != [DISCLOSURE_FRAGMENTS]:
         found.append(f"check-param: step 11 is {step11}, expected {[DISCLOSURE_FRAGMENTS]}")
 
-    for name, want in [("verify-smoke", VERIFY_SMOKE_BODY)]:
+    for name, want in [("verify-smoke", VERIFY_SMOKE_BODY), ("release-files", RELEASE_FILES_BODY)]:
         got = body(recipes[name])
         if got != want:
             found.append(f"{name}: body differs from the pinned lines, {first_diff(got, want)}")
@@ -387,6 +425,12 @@ def violations(dump):
     params = [(p.get("name"), p.get("default")) for p in recipes["verify-smoke"].get("parameters", [])]
     if params != VERIFY_SMOKE_PARAMS:
         found.append(f"verify-smoke: parameters are {params}, expected {VERIFY_SMOKE_PARAMS}")
+    params = [(p.get("name"), p.get("default")) for p in recipes["release-files"].get("parameters", [])]
+    if params != RELEASE_FILES_PARAMS:
+        found.append(f"release-files: parameters are {params}, expected {RELEASE_FILES_PARAMS}")
+    quoted = [line for line in recipes["release-files"]["body"] if line_text(line) == "dir=\0"]
+    if quoted != [RELEASE_FILES_DIR]:
+        found.append(f"release-files: the directory line is {quoted}, expected {[RELEASE_FILES_DIR]}")
 
     settings = dump.get("settings", {})
     if settings != SETTINGS_EXPECTED:
@@ -602,6 +646,54 @@ def sentinel_script_findings(text):
     return found
 
 
+def read_workflows(directory):
+    """Every entry of .github/workflows/ by name: its bytes, or None for anything but a plain file."""
+    return {p.name: p.read_bytes() if p.is_file() and not p.is_symlink() else None for p in directory.iterdir()}
+
+
+def workflow_findings(entries):
+    found = []
+    for name in sorted(set(entries) | set(WORKFLOW_SHA256)):
+        path = f".github/workflows/{name}"
+        if name not in WORKFLOW_SHA256:
+            found.append(f"workflows: {path} is not a pinned workflow; only {sorted(WORKFLOW_SHA256)} may be there")
+            continue
+        data = entries.get(name)
+        got = "missing, or not a plain file" if data is None else hashlib.sha256(data).hexdigest()
+        if got != WORKFLOW_SHA256[name]:
+            found.append(f"workflows: {path} differs from its pin\n  expected {WORKFLOW_SHA256[name]}\n  actual   {got}\n  Read the diff of {path} before updating the hash in WORKFLOW_SHA256.")
+    return found
+
+
+def workflow_edits(entries):
+    """R-74's seeded copies of the directory, as (name, the entry that must be reported, entries)."""
+
+    def release(old, new):
+        data = entries["release.yml"]
+        if data.count(old) != 1:
+            raise AssertionError(f"seeded copy cannot find exactly one {old!r} in release.yml")
+        return {**entries, "release.yml": data.replace(old, new)}
+
+    return [
+        ("a third workflow added", "other.yml", {**entries, "other.yml": entries["ci.yml"]}),
+        ("ci.yml changed", "ci.yml", {**entries, "ci.yml": entries["ci.yml"] + b"\n"}),
+        ("ci.yml removed", "ci.yml", {k: v for k, v in entries.items() if k != "ci.yml"}),
+        ("tag check removed", "release.yml", release(b"push:refs/tags/*) sh scripts/check-release-tag.sh ;;", b"push:refs/tags/*) true ;;")),
+        ("publish's needs removed", "release.yml", release(b"    needs: build\n", b"")),
+        ("publish's event condition removed", "release.yml", release(b"    if: github.event_name == 'push' && github.ref_type == 'tag'\n", b"")),
+        ("a write permission added to build", "release.yml", release(b"      contents: read\n      actions: read\n", b"      contents: write\n      actions: read\n")),
+    ]
+
+
+def cdx_version_findings(readme, release_yml):
+    """R-78: README.md's cargo-cyclonedx version is the one release.yml installs."""
+    listed = re.findall(r"(?m)^- `cargo-cyclonedx` (\d+\.\d+\.\d+)\b", readme)
+    installed = re.findall(r"(?m)^ *CDX_VERSION: (\S+)$", release_yml)
+    if len(listed) != 1 or listed != installed:
+        return [f"cdx-version: README.md lists cargo-cyclonedx {listed}, release.yml installs {installed}; they must be one equal version"]
+    return []
+
+
 def mutated(dump, edit):
     twin = copy.deepcopy(dump)
     edit(twin)
@@ -641,10 +733,18 @@ def seeded_controls():
     def ci_edit(old, new, nth=0):
         return lambda d: edit_line(d, "ci", old, new, nth)
 
+    def files_edit(old, new):
+        return lambda d: edit_line(d, "release-files", old, new)
+
+    def files_line(start):
+        return next(line for line in RELEASE_FILES_BODY if line.startswith(start))
+
     floor, full = "puck floor check", CHECK_CALL
-    seam_run = next(line for line in CI_BODY if line.startswith("        seam_out="))
-    seam_status = next(line for line in CI_BODY if line.startswith('        [ "$seam_rc" = 0 ]'))
-    seam_loop = next(line for line in CI_BODY if line.startswith("    for seam in "))
+    seam_run = files_line("    seam_out=")
+    seam_status = files_line('    [ "$seam_rc" = 0 ]')
+    seam_loop = files_line("for seam in ")
+    build = "cargo build --release --locked -p brain"
+    called = "    just release-files dist.new"
     guard_status = '        [ -z "$now" ] || die "working tree dirty after the gates"'
     guard_head = '        [ "$(git rev-parse HEAD)" = "$start_sha" ] || die "HEAD moved during the run"'
     controls = [
@@ -668,13 +768,25 @@ def seeded_controls():
         ("HEAD guard before the swap deleted", ci_edit(guard_head, None), "ci-body"),
         ("skip branch deleted", ci_edit('    if [ -n "$skip" ]; then', None), "ci-body"),
         ("second recheck before the swap deleted", ci_edit("    recheck", None, nth=1), "ci-body"),
-        ("seam check run deleted", ci_edit(seam_run, None), "ci-body"),
-        ("seam check run swallowed", ci_edit(seam_run, seam_run + " || true"), "ci-body"),
-        ("seam check status test deleted", ci_edit(seam_status, None), "ci-body"),
-        ("seam check pins one seam instead of the loop value", ci_edit(seam_run, seam_run.replace('"$seam"', "build-fail")), "ci-body"),
-        ("seam loop deleted", ci_edit(seam_loop, None), "ci-body"),
-        ("seam check runs the unstaged build", ci_edit(seam_run, seam_run.replace("$PWD/dist.new/brain", "$PWD/target/release/brain")), "ci-body"),
-        ("--locked dropped", ci_edit("    cargo build --release --locked -p brain", "    cargo build --release -p brain"), "ci-body"),
+        ("publish does not call release-files", ci_edit(called, None), "ci-body"),
+        ("publish swallows release-files", ci_edit(called, called + " || true"), "ci-body"),
+        ("seam check run deleted", files_edit(seam_run, None), "release-files"),
+        ("seam check run swallowed", files_edit(seam_run, seam_run + " || true"), "release-files"),
+        ("seam check status test deleted", files_edit(seam_status, None), "release-files"),
+        ("seam check pins one seam instead of the loop value", files_edit(seam_run, seam_run.replace('"$seam"', "build-fail")), "release-files"),
+        ("seam loop deleted", files_edit(seam_loop, None), "release-files"),
+        ("seam check runs the unstaged build", files_edit(seam_run, seam_run.replace("$dir/brain", "$PWD/target/release/brain")), "release-files"),
+        ("--locked dropped", files_edit(build, build.replace(" --locked", "")), "release-files"),
+        ("release-files set -e dropped", files_edit("set -euo pipefail", "set -uo pipefail"), "release-files"),
+        ("release-files builds into an existing directory", files_edit(files_line('[ ! -e "$dir" ]'), None), "release-files"),
+        ("release-files builds a changed tree", files_edit(files_line('[ -z "$st" ]'), None), "release-files"),
+        ("release-files skips the commit check", files_edit(files_line('[ "${head_sha#'), None), "release-files"),
+        ("release-files skips the SBOM check", files_edit(files_line("python3 -I -c 'import json, sys; d ="), "true || \\"), "release-files"),
+        ("release-files skips the smoke recipe", files_edit(files_line("just verify-smoke"), None), "release-files"),
+        ("release-files skips the closing tracked-file check", files_edit(files_line('[ -z "$changed" ]'), None), "release-files"),
+        ("release-files unquotes the directory", lambda d: d["recipes"]["release-files"]["body"][_index(d["recipes"]["release-files"], "dir=\0")].__setitem__(1, [["variable", "directory"]]), "release-files"),
+        ("release-files given a default directory", lambda d: d["recipes"]["release-files"]["parameters"][0].update(default="dist"), "release-files"),
+        ("recipe release-files missing", lambda d: d["recipes"].pop("release-files"), "missing"),
         ("start guard back to a fail-open status test", ci_edit("if ! st=$(git status --porcelain); then", 'if [ -n "$(git status --porcelain)" ]; then'), "ci-body"),
         ("swap onto an existing dist allowed", ci_edit('    [ ! -e dist ] || die "dist/ exists at the swap; refusing to nest dist.new into it"', None), "ci-body"),
         ("publish deleted", ci_edit("publish", None), "ci-order"),
@@ -720,7 +832,7 @@ def seeded_controls():
         ("settings key absent", lambda d: d["settings"].pop("shell"), "settings"),
     ]
     for value in ["abort-before-link", "build-fail", "link-eperm", "link-eexist", "not-a-seam"]:
-        controls.append((f"seam loop loses {value}", ci_edit(seam_loop, seam_loop.replace(f" {value}", "", 1)), "ci-body"))
+        controls.append((f"seam loop loses {value}", files_edit(seam_loop, seam_loop.replace(f" {value}", "", 1)), "release-files"))
     for recipe in EXPECTED_RECIPES:
         controls.append((f"{recipe} given an attribute", lambda d, r=recipe: d["recipes"][r]["attributes"].append("no-exit-message"), "recipe-shape"))
     for n, line in enumerate(CHECK_BODY):
@@ -760,7 +872,17 @@ def main():
     failed = False
     claude = (ROOT / "CLAUDE.md").read_text()
     floor_n = re.search(r"--min-files (\d+)", " ".join(body(dump["recipes"]["check"]))).group(1)
-    cases = hooks_check_findings() + claude_md_findings(claude, dump)
+    workflows = read_workflows(ROOT / ".github" / "workflows")
+    pins = workflow_findings(workflows)
+    for f in pins:
+        print(f"test-ci-wiring: FAIL: {f}", file=sys.stderr)
+    if pins:
+        # The seeded copies are edits of the pinned files, so they mean nothing over changed ones.
+        return 1
+    readme = (ROOT / "README.md").read_text()
+    release_yml = workflows["release.yml"].decode()
+    cases = hooks_check_findings() + claude_md_findings(claude, dump) + release_tag_cases.findings()
+    cases += cdx_version_findings(readme, release_yml)
     for f in cases:
         print(f"test-ci-wiring: FAIL: {f}", file=sys.stderr)
         failed = True
@@ -804,6 +926,17 @@ def main():
         if not claude_md_findings(edited, dump):
             print(f"test-ci-wiring: FAIL: seeded control `{name}` did not trip `claude-md`", file=sys.stderr)
             failed = True
+    cdx = "`cargo-cyclonedx` "
+    cdx_edits = [("README.md names another cargo-cyclonedx version", readme.replace(cdx, cdx + "9", 1))]
+    for name, edited in cdx_edits:
+        if edited == readme or not cdx_version_findings(edited, release_yml):
+            print(f"test-ci-wiring: FAIL: seeded control `{name}` did not trip `cdx-version`", file=sys.stderr)
+            failed = True
+    seeded_workflows = workflow_edits(workflows)
+    for name, entry, edited in seeded_workflows:
+        if not any(f.startswith(f"workflows: .github/workflows/{entry} ") for f in workflow_findings(edited)):
+            print(f"test-ci-wiring: FAIL: seeded control `{name}` did not trip `workflows` on {entry}", file=sys.stderr)
+            failed = True
     controls = seeded_controls()
     for name, edit, tag in controls:
         got = violations(mutated(dump, edit))
@@ -815,6 +948,9 @@ def main():
         "hook-check cases": len(hooks_check_cases()),
         "claude-md edits": len(claude_edits),
         "sentinel-script edits": n_sentinel,
+        "workflow edits": len(seeded_workflows),
+        "cargo-cyclonedx version edits": len(cdx_edits),
+        "release-tag cases": len(release_tag_cases.cases()),
     }
     empty = [k for k, n in families.items() if n == 0]
     if empty:
