@@ -35,8 +35,13 @@ requirements and acceptance rows.
 Work happens on a short-lived branch in a worktree and lands on `main`, the only long-lived
 branch, by a rebase-merged pull request. Local `main` is only ever fast-forwarded from origin. One
 delivery is one commit, and its message carries the task number. The gate runs in the worktree, on
-the branch rebased onto current `main`, before the branch is pushed. No GitHub CI exists yet, so
-this local gate is the only gate run.
+the branch rebased onto current `main`, before the branch is pushed. GitHub runs `just check` on
+pull requests, pushes to `main` and weekly, on Linux and macOS (`.github/workflows/ci.yml`); it is
+not a required check yet. A merge conflict or `[skip ci]` gives a pull request no run. GitHub does
+not run `just ci`'s extra steps (the private terms, `puck floor check`, the hook-install check, the
+`dist/` publish), so those are local only. A pull request that touches `.github/`, `justfile`,
+`scripts/` or `.githooks/` supplies its own gate, so its green check is not evidence by itself; read
+its diff.
 
 The gate is `just ci`. The one exception is a change to documentation only, together with the
 wording check in `scripts/test-ci-wiring.py` that pins that documentation: it needs no full build,

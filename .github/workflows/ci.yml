@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly, Monday 06:17 UTC: cargo-deny sees new advisories on an unchanged tree.
+    # GitHub stops scheduled runs in a public repository after 60 days without activity.
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run. Every other run has its own group, so each
+# commit on main keeps its result.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            just_target: x86_64-unknown-linux-musl
+            just_sha256: 409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e
+            deny_target: x86_64-unknown-linux-musl
+            deny_sha256: 0e8c2aa59128612c90d9e09c02204e912f29a5b8d9a64671b94608cbe09e064f
+          - os: macos-latest
+            just_target: aarch64-apple-darwin
+            just_sha256: 6574cea774ed4cae12e24b6aa11857de33e80dab4667cf628fd5840df96a2a9d
+            deny_target: aarch64-apple-darwin
+            deny_sha256: a22f2023c06f3eefd099a5d42dd828fd4fa74d1e1c167bd1dbc3cf59ad62ded0
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rustup reads the channel and components from rust-toolchain.toml.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      # Downloaded and checked here rather than through a setup action, to add no third-party action.
+      # Hashes are from casey/just 1.59.0 SHA256SUMS; a mismatch fails the step.
+      - name: Install just (verified)
+        env:
+          JUST_VERSION: 1.59.0
+          JUST_TARGET: ${{ matrix.just_target }}
+          JUST_SHA256: ${{ matrix.just_sha256 }}
+        run: |
+          asset="just-${JUST_VERSION}-${JUST_TARGET}.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "${RUNNER_TEMP}/${asset}" \
+            "https://github.com/casey/just/releases/download/${JUST_VERSION}/${asset}"
+          echo "${JUST_SHA256}  ${RUNNER_TEMP}/${asset}" | shasum -a 256 -c -
+          mkdir -p "${RUNNER_TEMP}/just-bin"
+          tar -xzf "${RUNNER_TEMP}/${asset}" -C "${RUNNER_TEMP}/just-bin" just
+          echo "${RUNNER_TEMP}/just-bin" >> "${GITHUB_PATH}"
+
+      # The version is the one README.md lists. Hashes are from the .sha256 files of the
+      # EmbarkStudios/cargo-deny 0.19.0 release; a mismatch fails the step.
+      - name: Install cargo-deny (verified)
+        env:
+          DENY_VERSION: 0.19.0
+          DENY_TARGET: ${{ matrix.deny_target }}
+          DENY_SHA256: ${{ matrix.deny_sha256 }}
+        run: |
+          name="cargo-deny-${DENY_VERSION}-${DENY_TARGET}"
+          curl --proto '=https' --tlsv1.2 -fsSL -o "${RUNNER_TEMP}/${name}.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/${name}.tar.gz"
+          echo "${DENY_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | shasum -a 256 -c -
+          mkdir -p "${RUNNER_TEMP}/deny-bin"
+          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}/deny-bin" --strip-components=1 "${name}/cargo-deny"
+          echo "${RUNNER_TEMP}/deny-bin" >> "${GITHUB_PATH}"
+
+      # The outsider gate. `just ci` adds steps that need the maintainer's own tools and files.
+      - name: Run the outsider gate
+        run: just check

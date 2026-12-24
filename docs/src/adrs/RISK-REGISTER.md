@@ -10,8 +10,8 @@ Risks the maintainer has accepted and that are still live. An id is never reused
 - **Rating:** low likelihood, high impact
 - **Actor:** publishers of the crates and tools brain is built from
 - **STRIDE category:** T
-- **Rationale:** a RustSec advisory published against the binary already in `dist/`, which the puck plugin packages, goes unnoticed until the next landing that runs `cargo deny`. Its planned mitigation is Dependabot alerts, a GitHub repository setting.
-- **Compensating controls:** `cargo deny check` in `just check`, and so in `just ci`, on every landing except a documentation-only one.
+- **Rationale:** a RustSec advisory published against the binary already in `dist/`, which the puck plugin packages, goes unnoticed until the next landing or weekly GitHub run that runs `cargo deny`. Its planned mitigation is Dependabot alerts, a GitHub repository setting.
+- **Compensating controls:** `cargo deny check` in `just check`, and so in `just ci`, on every landing except a documentation-only one; and the weekly GitHub run of `just check`, with limits: it reads `main`'s `Cargo.lock`, not the published binary, and stops after 60 days without repository activity.
 - **Review:** ends when Dependabot alerts are on. Parked, not deferred: nothing fires the review mechanically; it is raised with the maintainer at the switch to the public repository.
 
 ## RISK-0004: Private text or a credential that no scan catches reaches the public repository
