@@ -164,6 +164,8 @@ The exit statuses and codes below are normative here and summarised in `## API C
   - Acceptance: `scripts/test-ci-wiring.py` fails when the two values differ; CLAUDE.md names `.githooks/`, `scripts/check-hooks-installed.sh`, `scripts/check-test-sentinels.py` and `scripts/check-spawn-guard.py` as departures.
 - **R-62** CLAUDE.md SHALL hold, as a whole line, `Dispatched agents never push, add a remote, or open or merge a pull request. Once the gate is green, the lead pushes the branch, opens the pull request and merges it (the puck:merge skill, GitHub case); no force-push and no direct push to main.`.
   - Acceptance: `scripts/test-ci-wiring.py` fails when the line is missing or is only part of a longer line.
+- **R-70** `.github/workflows/ci.yml` SHALL run `just check`, and not `just ci`, on pull requests, on pushes to `main` and on a weekly schedule, on Linux and macOS, with `contents: read` permission and no secrets. It SHALL install `just` and `cargo-deny` at the versions README.md lists, each verified by checksum, and SHALL pin every action by full commit SHA.
+  - Acceptance: a pull request shows `check (ubuntu-latest)` and `check (macos-latest)`, and each is red when `just check` exits non-zero.
 
 ### Group I: Secret hooks and the disclosure check
 
@@ -235,7 +237,7 @@ These leaves are part of the surface (R-24) and are left out of this set: `proje
 - **Refusing foreign databases** in commands other than `init` and `migrate` (R-56, known gap).
 - **Use without puck.** Callers other than puck get no compatibility promise.
 - **Release artifacts, versioning and crates.io publishing.** brain is built from source.
-- **Platforms other than macOS on Apple silicon** for `just check`.
+- **Platforms other than macOS on Apple silicon and x86-64 Linux**, for `just check`.
 - **A reliability target.** None is stated, because nothing collects the exit statuses callers see.
 
 ## Scenarios
