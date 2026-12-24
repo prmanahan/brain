@@ -150,7 +150,7 @@ The exit statuses and codes below are normative here and summarised in `## API C
 
 ### Group H: Gates and repository rules
 
-- **R-32** `just check` SHALL be the gate anyone can run and SHALL NOT run `puck`; `just ci` SHALL be the gate run before landing.
+- **R-32** `just check` SHALL be the gate anyone can run and SHALL NOT run `puck`; `just ci` SHALL be the gate run before landing, except for a documentation-only change, which runs the checks CLAUDE.md's Merge posture names.
   - **`just check`** runs, in order: 1. the format check; 2. `cargo clippy` over the whole workspace under `-D warnings`; 3. the tests, under R-30's sentinel check; 4. `cargo deny check`; 5. the process-globals check over `cmd/brain/tests`, with a floor on the number of files it finds; 6. that check's own test; 7. `scripts/test-ci-wiring.py`; 8. the hook test suites, without their install check; 9. `cargo build`; 10. `verify-smoke`; 11. `disclosure-check` (R-69). Every `cargo clippy`, `cargo test`, `cargo build` and `cargo run` it runs takes `--locked`. It has one parameter, empty by default, which it passes to step 11.
   - **`just ci`** runs, in order: `scripts/test-ci-wiring.py`; `just check` with `--require-terms` as that parameter; `puck floor check`; the hook-installation check (`scripts/check-hooks-installed.sh`); and the `dist/` publish, which writes the release binary and its SBOM for the puck plugin to package, and only on a clean `main` in the primary checkout.
   - **`verify-smoke`** asserts the status-3 refusal on a missing database first, then builds its database with `brain init` and runs `migrate`, `task create` and `task get` on it.
@@ -162,7 +162,7 @@ The exit statuses and codes below are normative here and summarised in `## API C
   - Acceptance: the blocks, run in order in one shell from the root of a fresh clone with an empty HOME, each exit 0; afterwards the `brain.toml` they wrote names a `[file].root` for which `git -C <it> rev-parse --verify refs/heads/main` succeeds.
 - **R-51** CLAUDE.md SHALL state the same `--min-files` value the justfile passes to the process-globals check, and SHALL record this repository's departures from Rust, each with its reason.
   - Acceptance: `scripts/test-ci-wiring.py` fails when the two values differ; CLAUDE.md names `.githooks/`, `scripts/check-hooks-installed.sh`, `scripts/check-test-sentinels.py` and `scripts/check-spawn-guard.py` as departures.
-- **R-62** CLAUDE.md SHALL hold, as a whole line, `agents never add a remote or push; Peter pushes from a terminal`.
+- **R-62** CLAUDE.md SHALL hold, as a whole line, `Dispatched agents never push, add a remote, or open or merge a pull request. Once the gate is green, the lead pushes the branch, opens the pull request and merges it (the puck:merge skill, GitHub case); no force-push and no direct push to main.`.
   - Acceptance: `scripts/test-ci-wiring.py` fails when the line is missing or is only part of a longer line.
 
 ### Group I: Secret hooks and the disclosure check

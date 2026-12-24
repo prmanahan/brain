@@ -35,7 +35,7 @@ Outside the justfile it also fails when:
     a missing or non-executable hook, a non-git directory, an escape sequence in the refused value, and,
     from a linked worktree, the primary's absolute path (accepted) and the worktree's own (refused);
   * CLAUDE.md does not state the justfile's `--min-files` value, or lacks
-    the whole line `agents never add a remote or push; Peter pushes from a terminal` (`claude-md`);
+    R-62's push line (`PUSH_LINE`) as a whole line (`claude-md`);
   * `scripts/check-test-sentinels.py` lacks a pinned line (its `--locked` cargo lines, the guard's
     own-test and guard commands with the guard's floor equal to the measured count of `.rs` files
     under cmd/brain/tests, both positive controls) or the exact-output match of a control's pass, or its
@@ -517,6 +517,9 @@ def hooks_check_findings():
     return found
 
 
+PUSH_LINE = "Dispatched agents never push, add a remote, or open or merge a pull request. Once the gate is green, the lead pushes the branch, opens the pull request and merges it (the puck:merge skill, GitHub case); no force-push and no direct push to main."
+
+
 def claude_md_findings(text, justfile_dump):
     """CLAUDE.md must state the justfile's --min-files value and hold R-62's push line (R-51, R-62)."""
     found = []
@@ -524,8 +527,8 @@ def claude_md_findings(text, justfile_dump):
     got = re.findall(r"--min-files (\d+)", text)
     if len(want) != 1 or got != want:
         found.append(f"claude-md: --min-files is {got} in CLAUDE.md, {want} in the justfile's check; they must be one equal value")
-    if not re.search(r"(?m)^agents never add a remote or push; Peter pushes from a terminal$", text):
-        found.append("claude-md: CLAUDE.md lacks the whole line `agents never add a remote or push; Peter pushes from a terminal`")
+    if not re.search(rf"(?m)^{re.escape(PUSH_LINE)}$", text):
+        found.append(f"claude-md: CLAUDE.md lacks the whole line `{PUSH_LINE}`")
     return found
 
 
@@ -793,8 +796,9 @@ def main():
     claude_edits = [
         ("CLAUDE.md --min-files differs", claude.replace(f"--min-files {floor_n}", f"--min-files {int(floor_n) + 1}")),
         ("CLAUDE.md states no --min-files", claude.replace(f"--min-files {floor_n}", "")),
-        ("CLAUDE.md lost the push line", claude.replace("agents never add a remote or push; Peter pushes from a terminal", "")),
-        ("CLAUDE.md holds the push line only inside a longer line", claude.replace("agents never add a remote or push; Peter pushes from a terminal", "> agents never add a remote or push; Peter pushes from a terminal (not any more)")),
+        ("CLAUDE.md lost the push line", claude.replace(PUSH_LINE, "")),
+        ("CLAUDE.md holds the push line only after a prefix", claude.replace(PUSH_LINE, f"> {PUSH_LINE}")),
+        ("CLAUDE.md holds the push line only before a suffix", claude.replace(PUSH_LINE, f"{PUSH_LINE} (not any more)")),
     ]
     for name, edited in claude_edits:
         if not claude_md_findings(edited, dump):
