@@ -33,10 +33,23 @@ requirements and acceptance rows.
 ## Merge posture
 
 Work happens on a short-lived branch in a worktree and lands on `main`, the only long-lived
-branch, after `just ci` passes. One delivery is one commit, and its message carries the task
-number.
+branch, by a rebase-merged pull request. Local `main` is only ever fast-forwarded from origin. One
+delivery is one commit, and its message carries the task number. The gate runs in the worktree, on
+the branch rebased onto current `main`, before the branch is pushed. No GitHub CI exists yet, so
+this local gate is the only gate run.
 
-agents never add a remote or push; Peter pushes from a terminal
+The gate is `just ci`. The one exception is a change to documentation only, together with the
+wording check in `scripts/test-ci-wiring.py` that pins that documentation: it needs no full build,
+only the checks that read the files. Those are `python3 -B scripts/test-ci-wiring.py` and, on the
+committed change with `DISCLOSURE_TERMS` naming the terms file,
+`cargo run --locked -p disclosure-check -- --require-terms`, which compiles only that check. Any
+other change, including any Rust, Cargo, migration, justfile, hook or other script change, runs the
+full `just ci`.
+
+The repository is public: a commit message or pull request body carries no session URL and nothing
+private, and the only trailer is the co-author line.
+
+Dispatched agents never push, add a remote, or open or merge a pull request. Once the gate is green, the lead pushes the branch, opens the pull request and merges it (the puck:merge skill, GitHub case); no force-push and no direct push to main.
 
 ## Secret hooks
 
@@ -62,7 +75,8 @@ The default is Rust for anything this repository builds and runs. These are the 
 
 ## Gate
 
-`just check` is the outsider gate and `just ci` is the one run before landing. `check` holds no `puck`.
+`just check` is the outsider gate and `just ci` is the one run before landing, except for a
+documentation-only change (see Merge posture). `check` holds no `puck`.
 
 `just check` runs steps 1 to 11, in order: format; `cargo clippy --locked` under
 `-D warnings`; `cargo test --locked`, run through `scripts/check-test-sentinels.py` (below); `cargo deny check` (needs `cargo-deny` installed); the
