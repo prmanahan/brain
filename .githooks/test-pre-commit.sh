@@ -187,6 +187,23 @@ secret_case "ENCRYPTED private-key header"   private-key-header      "$S_PEME" s
 # the service-account prefix has no left anchor: it must match after a JSON newline escape and after %3D
 secret_case "ops_ after a literal backslash-n" ops-service-account-token "x\\n$S_OPS" src/ops2.md
 secret_case "ops_ after %3D"                 ops-service-account-token "t%3D$S_OPS" src/ops3.md
+# The anchored prefixes must also match straight after an escape written out in text, as in a JSON
+# string or a URL: the escape's last character (a letter or a digit) is not part of an identifier.
+for e in bsn bsr bst pct pctlc uni uniamp; do
+  case $e in
+    bsn) esc='\n'; label='a literal backslash-n' ;;
+    bsr) esc='\r'; label='a literal backslash-r' ;;
+    bst) esc='\t'; label='a literal backslash-t' ;;
+    pct) esc='%3D'; label='%3D' ;;
+    pctlc) esc='%0a'; label='%0a' ;;
+    uni) esc='\u003d'; label='a literal backslash-u003d' ;;
+    uniamp) esc='\u0026'; label='a literal backslash-u0026' ;;
+  esac
+  secret_case "sk-live after $label"             stripe-key-prefix    "x$esc$S_SKL" "src/sk-$e.md"
+  secret_case "Slack xoxb after $label"          slack-token-prefix   "x$esc$S_XB"  "src/sl-$e.md"
+  secret_case "Google refresh token after $label" google-refresh-token "x$esc$S_GRT" "src/grt-$e.md"
+  secret_case "Google access token after $label" google-access-token  "x$esc$S_GAT" "src/gat-$e.md"
+done
 # file names that git quotes or that are not ASCII print intact
 secret_case "non-ASCII file name"            aws-access-key "$S_AWS" "src/caf$(printf '\303\251').md"
 secret_case "file name holding a newline"    aws-access-key "$S_AWS" "src/a
@@ -245,6 +262,21 @@ expect "context/removed secret lines are not rescanned: edit nearby accepted" 0 
 # near-misses that must NOT trip: identifier boundary, short key, short ops_ word
 printf 'task_live_run xoxo-ish ops_pipeline_config_name AKIA-short ghp_short\n' >src/near.md; add
 expect "lookalikes (task_live_, short ops_ identifier) accepted" 0 - commit near
+
+# the same lookalikes straight after an escape, where the text is not a token; then an n, r, t or 3D
+# with no backslash or percent sign before it, which is an ordinary part of an identifier
+{
+  for esc in '\n' '\r' '\t' '%3D'; do
+    printf 'x%stask_live_x x%stask_test_x x%srisk_test_x\n' "$esc" "$esc" "$esc"
+    printf 'x%sfooxoxb-x x%sfoo1//0%s x%smaya29.%s\n' "$esc" "$esc" "$Z36" "$esc" "$Z36"
+  done
+  printf 'nsk_live_x rsk_live_x tsk_test_x 3Dsk_live_x nxoxb-x 3Dxoxp-x\n'
+  printf 'n1//0%s 3D1//0%s nya29.%s 3Dya29.%s\n' "$Z36" "$Z36" "$Z36" "$Z36"
+  # a backslash before a letter that is no escape, and a backslash-u with too few hex digits
+  printf '%s\n' 'x\dsk_live_x x\u00sk_live_x' 'x\dxoxb-x x\u00xoxb-x'
+  printf '%s\n' "x\\d1//0$Z36 x\\u001//0$Z36" "x\\dya29.$Z36 x\\u00ya29.$Z36"
+} >src/near-esc.md; add
+expect "lookalikes after an escape, and without the backslash or percent sign, accepted" 0 - commit near-esc
 
 # environment perturbations that must not open the gate
 printf 'k=%s\n' "$S_AWS" >src/env.md; add
@@ -446,7 +478,7 @@ drift_check() { # TABLE SECURITY-DOC
 drift_check "$here/secret-patterns.sh" "$here/../SECURITY.md"
 
 # every verdict helper call ran: an undefined or misspelt one returns 127 and prints nothing
-verdicts_end 77 || fail=1
+verdicts_end 106 || fail=1
 
 # the hooks as shipped: runs even under --no-install-check (git skips a non-executable hook silently)
 sh "$here/check-hook-modes.sh" || fail=1
