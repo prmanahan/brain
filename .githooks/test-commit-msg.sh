@@ -135,6 +135,24 @@ check "Google refresh token"     1 google-refresh-token            "$S_GRT" "rt 
 check "Google access token"      1 google-access-token             "$S_GAT" "at $S_GAT"
 check "ops_ service-account token" 1 ops-service-account-token "$S_OPS" "t $S_OPS"
 
+# The anchored prefixes must also match straight after an escape written out in text, as in a JSON
+# string or a URL: the escape's last character (a letter or a digit) is not part of an identifier.
+for e in bsn bsr bst pct pctlc uni uniamp; do
+  case $e in
+    bsn) esc='\n'; label='a literal backslash-n' ;;
+    bsr) esc='\r'; label='a literal backslash-r' ;;
+    bst) esc='\t'; label='a literal backslash-t' ;;
+    pct) esc='%3D'; label='%3D' ;;
+    pctlc) esc='%0a'; label='%0a' ;;
+    uni) esc='\u003d'; label='a literal backslash-u003d' ;;
+    uniamp) esc='\u0026'; label='a literal backslash-u0026' ;;
+  esac
+  check "Stripe live prefix after $label"   1 stripe-key-prefix    "$S_SKL" "key x$esc$S_SKL"
+  check "Slack token prefix after $label"   1 slack-token-prefix   "$S_XB"  "tok x$esc$S_XB"
+  check "Google refresh token after $label" 1 google-refresh-token "$S_GRT" "rt x$esc$S_GRT"
+  check "Google access token after $label"  1 google-access-token  "$S_GAT" "at x$esc$S_GAT"
+done
+
 # the secret on a LATER line of a multi-line message, after a blank line
 check "secret in the message body" 1 aws-access-key "$S_AWS" "subject
 
@@ -162,6 +180,17 @@ check "OpenSSH BEGIN, a body, END on one line refused" 1 private-key-header "$S_
 check "a lone OpenSSH BEGIN label refused" 1 private-key-header "$S_OBEG" "k=$S_OBEG"
 check "RSA labels adjacent are refused" 1 private-key-header "$S_PEM" "$S_PEM$S_REND"
 check "lookalikes accepted"      0 - - "rename task_live_run and ops_pipeline_config_name"
+# the same lookalikes straight after an escape, where the text is not a token; then an n, r, t or 3D
+# with no backslash or percent sign before it, which is an ordinary part of an identifier
+near=""
+for esc in '\n' '\r' '\t' '%3D'; do
+  near="$near x${esc}task_live_x x${esc}task_test_x x${esc}risk_test_x x${esc}fooxoxb-x x${esc}foo1//0$Z36 x${esc}maya29.$Z36"
+done
+# a backslash before a letter that is no escape, and a backslash-u with too few hex digits
+near="$near x\\dsk_live_x x\\u00sk_live_x x\\dxoxb-x x\\u00xoxb-x"
+near="$near x\\d1//0$Z36 x\\u001//0$Z36 x\\dya29.$Z36 x\\u00ya29.$Z36"
+check "lookalikes after an escape, and without the backslash or percent sign, accepted" 0 - - \
+  "$near nsk_live_x rsk_live_x tsk_test_x 3Dsk_live_x nxoxb-x 3Dxoxp-x n1//0$Z36 3D1//0$Z36 nya29.$Z36 3Dya29.$Z36"
 
 # fail closed: an engine error is a failure, never "no match". grep and sed are the engines.
 printf 'harmless\n' >msg2
@@ -252,7 +281,7 @@ run_failed "seed: message file that does not exist" "No such file" sh .githooks/
 seed_undone
 
 # every verdict helper call ran: an undefined or misspelt one returns 127 and prints nothing
-verdicts_end 44 || fail=1
+verdicts_end 73 || fail=1
 
 # hook modes: runs even under --no-install-check (git skips a non-executable hook silently)
 sh "$here/check-hook-modes.sh" || fail=1

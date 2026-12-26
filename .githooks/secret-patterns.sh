@@ -16,9 +16,17 @@
 # Table format: name<TAB>ERE for `grep -E`. Regexes are written with groups and classes so this
 # file does not match its own patterns. Body lengths in the token patterns are conservative
 # floors, not the exact formats. The key-header class accepts any `[A-Z0-9 ]*` label (DSA,
-# ENCRYPTED, PGP ... BLOCK). The prefix classes carry a non-identifier left anchor so that an
-# identifier such as `task_live_x` is not a Stripe prefix; the service-account token class has no
-# left anchor, so a token after a newline escape or a `%3D` still matches.
+# ENCRYPTED, PGP ... BLOCK). The Stripe, Slack and Google access and refresh token classes carry a
+# left anchor so that an identifier such as `task_live_x` is not a Stripe prefix. The anchor is the
+# start of the line, a non-identifier character, or a written-out escape: a backslash then n, r or t,
+# a backslash then u and four hex digits, or a percent sign then two hex digits, whose last character
+# would otherwise read as part of an identifier. So a prefix straight after one of those is flagged
+# whatever it was meant as, a path segment after a backslash included. Other written-out forms are
+# not covered, among them `\b`, `\f`, `\x3d`, quoted-printable `=3D` and double percent-encoding, and
+# a percent-encoded Google refresh token (`1%2F%2F0`) is not covered. The service-account token class
+# has no left anchor.
+# The heredoc below is unquoted and turns each doubled backslash into one: four in the source load as
+# the two that the ERE needs for one literal backslash.
 
 TAB=$(printf '\t')
 
@@ -27,13 +35,13 @@ secret_patterns() {
 aws-access-key${TAB}AKIA[0-9A-Z]{16}
 github-token${TAB}gh[pousr]_[A-Za-z0-9]{36}
 github-fine-grained-pat${TAB}github_pat_[A-Za-z0-9_]{30,}
-stripe-key-prefix${TAB}(^|[^A-Za-z0-9_])sk_(live|test)_
-slack-token-prefix${TAB}(^|[^A-Za-z0-9_])xox[bp]-
+stripe-key-prefix${TAB}(^|[^A-Za-z0-9_]|\\\\[nrt]|\\\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})sk_(live|test)_
+slack-token-prefix${TAB}(^|[^A-Za-z0-9_]|\\\\[nrt]|\\\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})xox[bp]-
 jwt${TAB}eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+
 private-key-header${TAB}-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----
 google-client-secret${TAB}GOCSPX-[A-Za-z0-9_-]{20,}
-google-refresh-token${TAB}(^|[^A-Za-z0-9_])1//0[A-Za-z0-9_-]{30,}
-google-access-token${TAB}(^|[^A-Za-z0-9_])ya29\.[A-Za-z0-9_-]{30,}
+google-refresh-token${TAB}(^|[^A-Za-z0-9_]|\\\\[nrt]|\\\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})1//0[A-Za-z0-9_-]{30,}
+google-access-token${TAB}(^|[^A-Za-z0-9_]|\\\\[nrt]|\\\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2})ya29\.[A-Za-z0-9_-]{30,}
 ops-service-account-token${TAB}ops_[A-Za-z0-9_=+/-]{100,}
 PATTERNS
 }
