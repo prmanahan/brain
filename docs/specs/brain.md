@@ -373,18 +373,18 @@ A released program runs with all the rights of the person who runs puck. The bou
 | Actor | What they could do | What stops or limits it |
 |---|---|---|
 | The maintainer's own slip, and a mis-driven agent (write) | Release the wrong commit or an untested one; change a published file | The tag check (R-72), the checks on the built program (R-73) and immutability (R-75). A green commit on `main` with the right version passes even if it is not the one meant, which is why the go names the commit (R-78) |
-| Publishers of the crates and tools brain is built from, the two GitHub actions included | Run code during the build that publishes something; put harmful code in the program | The build cannot publish (R-74). For harmful code, the committed `Cargo.lock`, `cargo deny` and checksums on tools catch only a changed file or a known advisory |
+| Publishers of the crates and tools brain is built from, the two GitHub actions included (RISK-0008) | Run code during the build that publishes something; put harmful code in the program | The build cannot publish (R-74). For harmful code, the committed `Cargo.lock`, `cargo deny` and checksums on tools catch only a changed file or a known advisory |
 | Passive readers and harvesters (read) | Read private paths or secrets out of the released files | The files are built on GitHub's machine and carry its paths, not a person's; the build is given no secret but a read-only token |
-| An outsider who gets the maintainer's GitHub account, or any credential with write access to this repository (**proposed, not yet signed into the risk register**) | Publish a release of their own; put code on `main` that ships in the next genuine one | The account's own sign-in protection, which nothing here can check, limits only a takeover of the account, not a stolen token or key. The files of a published release cannot change (R-75). puck takes only the version and checksum its own repository names, within the limits below |
+| An outsider who gets the maintainer's GitHub account, or any credential with write access to this repository (RISK-0007) | Publish a release of their own; put code on `main` that ships in the next genuine one | The account's own sign-in protection, which nothing here can check, limits only a takeover of the account, not a stolen token or key. The files of a published release cannot change (R-75). puck takes only the version and checksum its own repository names, within the limits below |
 
-**Known gaps.**
+**Known gaps.** The maintainer accepted these on 2026-12-28. A RISK id names an entry in `docs/src/adrs/RISK-REGISTER.md`.
 
 - **The maintainer's go is a rule, not a control.** Agents here can act with the maintainer's login, so GitHub cannot tell the two apart. A tag ruleset was rejected for that reason, and because immutability already locks a published tag.
 - **Anyone who can push here can publish a release by hand**, or through an edited workflow, without any of these checks.
 - **puck's pin has limits.** It helps only if the stolen credential cannot also write puck's repository. Whoever sets the pin takes the checksum from the release itself, so a release that was bad from the start is pinned as it is. Someone who follows README.md has no pin.
 - **Harmful code in a dependency or tool that has no advisory yet is not detected**, and would ship in a genuine release.
 - **Bad code on `main` that nobody notices ships too**, whether an intruder or a slip put it there. The release is genuine, so it passes every check here and puck's pin.
-- **Nothing proves how the program was built.** GitHub's automatic record of an immutable release covers its files, tag and commit, not the build. Build provenance is left out because nobody would verify it yet, and it needs another action and more permissions. Parked: it is raised at the review of RISK-0007, the entry proposed for the outsider above.
+- **Nothing proves how the program was built.** GitHub's automatic record of an immutable release covers its files, tag and commit, not the build. Build provenance is left out because nobody would verify it yet, and it needs another action and more permissions. Parked: it is raised at the review of RISK-0007, the outsider above.
 - **The title and notes of a published release can still be edited**, and no check reads them.
 - **The program is not signed by Apple.** macOS blocks a copy downloaded with a web browser until its user allows it.
 - **It is tested on one macOS version**, the one `build` runs on.
@@ -403,7 +403,7 @@ For the release work (Group J). Level 3: recommend and wait for the maintainer's
 |---|---|---|
 | Publishing any release | 3 | Each needs the maintainer's go, naming the version and the commit |
 | Turning on release immutability | 3 | On, before 0.1.0 |
-| The fourth actor and the known gaps in `## Release threat model` | 3 | Sign both as written |
+| The fourth actor and the known gaps in `## Release threat model` | 3 | Both signed as written |
 | The next version number | 4 | Raise the last part; raise the middle part when a command, flag, exit status or the schema version changes |
 | Deleting an unpublished tag, or a release that reads back as not immutable | 4 | As R-75 and R-76 say |
 | Removing the `dist/` publish | 4 | Once puck packages a release (R-73) |
