@@ -46,18 +46,45 @@ ops-service-account-token${TAB}ops_[A-Za-z0-9_=+/-]{100,}
 PATTERNS
 }
 
-# secret_load_table DEST : write the live pattern lines to DEST, with comment and blank lines
-# removed. Returns non-zero, saying why on stderr, when the table cannot be produced, holds zero
-# patterns, or holds a line without both a name and a pattern: a table that loads nothing would
-# scan nothing and pass every commit. Errexit is off inside a function that is called from a `||`
-# or `if` context, so every step, the line-checking loop included, ends in its own `|| return 1`.
+# secret_load_table DEST : write the pattern lines to DEST and set SECRET_PATTERN_COUNT to how many
+# there are. Every line of the table must be a pattern. A blank line, a '#' line, stray white space
+# (at either end, a trailing carriage return included, or beside the TAB) or an unprintable character
+# can switch a pattern off without a word, so the whole table is refused. Returns non-zero, saying
+# why on stderr, when the table cannot be produced, holds zero patterns, or holds a line that is not
+# a name, one TAB and a pattern. A hook compares the number of patterns it checked against SECRET_PATTERN_COUNT: the
+# macOS /bin/sh carries on past `set -e` when a `done <file` redirect fails, so a loop over DEST can
+# be skipped without an error. Errexit is off inside a function that is called from a `||` or `if`
+# context, so every step, the line-checking loop included, ends in its own `|| return 1`.
 secret_load_table() {
-  secret_patterns >"$1.raw" || return 1
-  sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' <"$1.raw" >"$1" || return 1
-  [ -s "$1" ] || { echo "the pattern table holds no patterns" >&2; return 1; }
-  while IFS="$TAB" read -r _name _re; do
-    [ -n "$_name" ] && [ -n "$_re" ] || { echo "a pattern table line lacks a name or a pattern" >&2; return 1; }
+  secret_patterns >"$1" || return 1
+  SECRET_PATTERN_COUNT=0
+  # The -n test counts a last line with no newline, which a hook's loop skips: the counts then differ.
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    _why=""
+    case $_line in
+      *[![:space:]]*)
+        case $_line in
+          [[:space:]]*) _why="starts with whitespace" ;;
+          '#'*) _why="is a comment" ;;
+          *[[:space:]]) _why="ends in whitespace or a carriage return" ;;
+          ?*"$TAB"?*)
+            # The line less its first TAB must be printable ASCII: no further TAB, control character,
+            # look-alike space, or second line joined on by a trailing backslash. The white space
+            # checks after it overwrite this with their more exact reason.
+            case ${_line%%"$TAB"*}${_line#*"$TAB"} in *[![:print:]]*) _why="holds a character outside printable ASCII or a second TAB" ;; esac
+            # Either side of the first TAB; a second TAB straight after it counts as "after".
+            case ${_line%%"$TAB"*} in *[[:space:]]) _why="has whitespace before the TAB" ;; esac
+            case ${_line#*"$TAB"} in [[:space:]]*) _why="has whitespace after the TAB" ;; esac
+            ;;
+          *) _why="lacks a name or a pattern" ;;
+        esac
+        ;;
+      *) _why="is blank" ;;
+    esac
+    SECRET_PATTERN_COUNT=$((SECRET_PATTERN_COUNT + 1))
+    [ -z "$_why" ] || { echo "pattern table line $SECRET_PATTERN_COUNT $_why" >&2; return 1; }
   done <"$1" || return 1
+  [ "$SECRET_PATTERN_COUNT" -gt 0 ] || { echo "the pattern table holds no patterns" >&2; return 1; }
   return 0
 }
 

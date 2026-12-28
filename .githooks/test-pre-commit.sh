@@ -300,13 +300,13 @@ reset
 
 # 3 fail closed: an error INSIDE the secret check refuses and says FAILED (grep is the scanner)
 stage_harmless
-mkdir -p "$T/shims/grep" "$T/shims/sed"; printf '#!/bin/sh\nexit 3\n' >"$T/shims/grep/grep"; chmod +x "$T/shims/grep/grep"
+mkdir -p "$T/shims/grep" "$T/shims/cat"; printf '#!/bin/sh\nexit 3\n' >"$T/shims/grep/grep"; chmod +x "$T/shims/grep/grep"
 expect_failed "scanner (grep) failure refused as FAILED (the hook's own error exit, 2)" "rc=2)" env PATH="$T/shims/grep:$PATH" "$REALGIT" commit -q -m e
-# the scrub (sed) failing must refuse too: `|| true` on the scrub call would hand the scanner an empty file and pass the commit
-printf '#!/bin/sh\nexit 3\n' >"$T/shims/sed/sed"; chmod +x "$T/shims/sed/sed"
-expect_failed "pattern-loader (sed) failure refused as FAILED (the hook's own error exit, 2)" "rc=2)" env PATH="$T/shims/sed:$PATH" "$REALGIT" commit -q -m e
-# The scrub is also sed, but a shim for it must fail only on the scrub's own expression, else the
-# loader's sed fails first and the scrub's failure path is never reached.
+# the pattern loader failing must refuse too (cat is the loader's one external command)
+printf '#!/bin/sh\nexit 3\n' >"$T/shims/cat/cat"; chmod +x "$T/shims/cat/cat"
+expect_failed "pattern-loader (cat) failure refused as FAILED (the hook's own error exit, 2)" "rc=2)" env PATH="$T/shims/cat:$PATH" "$REALGIT" commit -q -m e
+# the scrub (sed) failing must refuse too: `|| true` on the scrub call would hand the scanner an empty
+# file and pass the commit. The shim fails only on the scrub's own expression.
 mkdir -p "$T/shims/scrub"
 printf '#!/bin/sh\ncase "$*" in *"exempt-aws-example"*) exit 3 ;; esac\nexec %s "$@"\n' "$(command -v sed)" >"$T/shims/scrub/sed"; chmod +x "$T/shims/scrub/sed"
 expect_failed "scrub (sed) failure refused as FAILED" "rc=3)" env PATH="$T/shims/scrub:$PATH" "$REALGIT" commit -q -m e
@@ -367,20 +367,20 @@ expect_failed "seed: pattern table removed" "No such file" "$REALGIT" commit -q 
 restore_table
 seed_undone
 
-# a table whose every pattern line is commented out: zero patterns once comments and blanks go
+# a table whose every pattern line is commented out: a comment line is refused
 sed -e '/\${TAB}/s/^/# /' "$good_table" >"$pc_table"
 grep -q '^# aws-access-key' "$pc_table" && ! grep -q '^aws-access-key' "$pc_table" \
   && echo "PASS  control: the comments-only seed commented out the pattern lines" \
   || { echo "FAIL  control: the comments-only seed did not comment out the pattern lines"; fail=1; }
 stage_harmless
-expect_failed "seed: comments-only table (zero patterns)" "holds no patterns" "$REALGIT" commit -q -m e
+expect_failed "seed: comments-only table (every pattern commented out)" "is a comment" "$REALGIT" commit -q -m e
 restore_table
 seed_undone
 
 # a table that prints nothing at all
 sed -e '/\${TAB}/d' "$good_table" >"$pc_table"
 stage_harmless
-expect_failed "seed: table with no pattern lines (blank lines only)" "holds no patterns" "$REALGIT" commit -q -m e
+expect_failed "seed: table with no pattern lines (zero patterns)" "holds no patterns" "$REALGIT" commit -q -m e
 restore_table
 seed_undone
 
@@ -432,6 +432,107 @@ stage_harmless
 expect_failed "seed: failing staged-diff read" "rc=128)" "$REALGIT" -c diff.orderFile=/nonexistent/x commit -q -m e
 seed_undone
 
+# A mktemp shim hands the hook a work directory the seed has prepared, so one of the hook's own
+# temporary files cannot be written, or cannot be read, when the hook gets to it.
+mktemp_shim() { # SHIMDIR SETUP
+  mkdir -p "$1"
+  cat >"$1/mktemp" <<SHIM
+#!/bin/sh
+rm -rf "$T/work" && mkdir "$T/work" && $2 && printf '%s\n' "$T/work"
+SHIM
+  chmod +x "$1/mktemp"
+}
+
+# A redirect that fails is not "no match". $tmp/hit is a directory, so nothing can be written to it.
+mktemp_shim "$T/shims/hit" "mkdir \"$T/work/hit\""
+# Each staged secret gets its own file, so a commit that wrongly goes through leaves the next seed
+# with something to commit. Only that file is staged: a damaged table must not be.
+lost=0
+unstage() { "$REALGIT" reset -q; rm -f "src/lost$lost.md"; }
+stage_lost() { lost=$((lost + 1)); printf 'k=%s\n' "$1" >"src/lost$lost.md"; "$REALGIT" add "src/lost$lost.md"; }
+# On dash this seed cannot fail: a failed redirect there returns 2, which was already refused.
+stage_lost "$S_GHP"
+expect_failed "seed: the hit file cannot be written, on a real hit" "rc=2)" env PATH="$T/shims/hit:$PATH" "$REALGIT" commit -q -m e
+unstage
+stage_harmless
+expect "control: the hit file cannot be written, a clean change is accepted (no write without a match)" 0 - env PATH="$T/shims/hit:$PATH" "$REALGIT" commit -q -m control
+
+# The loader's own loop: the table file can be written but not read.
+# This one cannot fail on either shell without the count check: `|| return 1` already catches the
+# failed redirect. It pins that.
+mktemp_shim "$T/shims/noread" ": >\"$T/work/patterns\" && chmod 200 \"$T/work/patterns\""
+stage_lost "$S_GHP"
+expect_failed "seed: the loader cannot read the table it wrote" "rc=2)" env PATH="$T/shims/noread:$PATH" "$REALGIT" commit -q -m e
+
+# The pattern loop: the loaded table is lost, whole or in part, between the loader and the loop.
+lose_table() { # COMMAND run on the loaded file
+  { sed 's/^secret_load_table() {$/real_load_table() {/' "$good_table"; printf 'secret_load_table() { real_load_table "$1" && %s; }\n' "$1"; } >"$pc_table"
+}
+# bash as sh carries on to the count check; dash stops at the redirect. Both name the file.
+# Only the cut-short seed below can fail on dash: dash refuses a lost file by itself.
+lose_table 'rm "$1"'
+expect_failed "seed: the loaded table is gone before the pattern loop" "patterns: No such file" "$REALGIT" commit -q -m e
+unstage; stage_lost "$S_GHP"
+lose_table 'head -n 1 "$1" >"$1.one" && mv "$1.one" "$1"'
+expect_failed "seed: the loaded table is cut short before the pattern loop" "checked 1 of " "$REALGIT" commit -q -m e
+restore_table
+expect_refused "control: seed undone, the same staged change is refused by its pattern" "github-token" "$REALGIT" commit -q -m control
+
+# The loop that names the offending files: its input is lost after it is sorted.
+unstage; stage_lost "$S_GHP"
+# On dash this seed cannot fail either: the failed redirect ends the check by itself.
+mktemp_shim "$T/shims/nowho" ":"
+printf '#!/bin/sh\n%s "$@" && rm "%s"\n' "$(command -v sort)" "$T/work/who" >"$T/shims/nowho/sort"; chmod +x "$T/shims/nowho/sort"
+expect_failed "seed: the list of offending files is gone before it is read" "rc=2)" env PATH="$T/shims/nowho:$PATH" "$REALGIT" commit -q -m e
+unstage
+
+# A damaged table is refused whole. The first three each switch off the AWS pattern.
+CR=$(printf '\r')
+dead_seed() { # NAME PIN SED-SCRIPT
+  sed -e "$3" "$good_table" >"$pc_table"
+  cmp -s "$good_table" "$pc_table" && { echo "FAIL  control: the seed '$1' changed nothing"; fail=1; }
+  stage_lost "$S_AWS"
+  expect_failed "seed: $1" "$2" "$REALGIT" commit -q -m e
+  restore_table
+  expect_refused "control: seed undone, the same staged change is refused by its pattern" "aws-access-key" "$REALGIT" commit -q -m control
+  unstage
+}
+dead_seed "one pattern commented out" "is a comment" '/^aws-access-key/s/^/# /'
+dead_seed "a trailing space on a pattern line" "ends in whitespace" '/^aws-access-key/s/$/ /'
+dead_seed "a trailing carriage return on a pattern line" "ends in whitespace" "/^aws-access-key/s/\$/$CR/"
+# Whitespace either side of the first TAB. Only the space after it switches the pattern off; the
+# other two are refused as the same kind of damage.
+dead_seed "a space after the TAB on a pattern line" "after the TAB" '/^aws-access-key/s/\${TAB}/& /'
+dead_seed "a space before the TAB on a pattern line" "before the TAB" '/^aws-access-key/s/\${TAB}/ &/'
+dead_seed "a second TAB on a pattern line" "after the TAB" '/^aws-access-key/s/\${TAB}/&&/'
+# A character no reader can see, or a line joined to the next, leaves a pattern that matches nothing.
+NBSP=$(printf '\302\240')
+HT=$(printf '\t')
+dead_seed "a non-breaking space on a pattern line" "outside printable ASCII" "/^aws-access-key/s/\$/$NBSP/"
+dead_seed "a TAB inside a pattern" "outside printable ASCII" "/^aws-access-key/s/AKIA/AK${HT}IA/"
+dead_seed "a trailing backslash joining two pattern lines" "outside printable ASCII" '/^aws-access-key/s/$/\\/'
+# A table with no final newline: a plain read loop skips the last line, so its pattern is never checked.
+no_final_newline() { # OUT
+  { sed 's/^secret_patterns() {$/real_patterns() {/' "$good_table"; echo "secret_patterns() { printf '%s' \"\$(real_patterns)\"; }"; } >"$1"
+  grep -q '^real_patterns() {$' "$1" || { echo "FAIL  control: the no-final-newline seed changed nothing"; fail=1; }
+}
+no_final_newline "$pc_table"
+stage_lost "$S_OPS"
+expect_failed "seed: a table with no final newline" "checked " "$REALGIT" commit -q -m e
+restore_table
+expect_refused "control: seed undone, the same staged change is refused by its pattern" "ops-service-account-token" "$REALGIT" commit -q -m control
+unstage
+inert_seed() { # NAME PIN LINE-to-insert-before-the-first-pattern
+  awk -v line="$3" '/^aws-access-key/ && !d { print line; d = 1 } { print }' "$good_table" >"$pc_table"
+  stage_harmless
+  expect_failed "seed: $1" "$2" "$REALGIT" commit -q -m e
+  restore_table
+  seed_undone
+}
+inert_seed "a blank line in the table" "is blank" ""
+inert_seed "a whitespace-only line in the table" "is blank" "   "
+inert_seed "an indented comment in the table" "starts with whitespace" "  # off"
+
 # 5 the mode guard, against scratch repositories: git silently skips a hook that is not executable.
 mk_modes() { # DIR PRE-MODE(+x|-x|none) MSG-MODE(+x|-x|none) EXTRA(yes|no)
   rm -rf "$1"; mkdir -p "$1/.githooks"
@@ -478,7 +579,7 @@ drift_check() { # TABLE SECURITY-DOC
 drift_check "$here/secret-patterns.sh" "$here/../SECURITY.md"
 
 # every verdict helper call ran: an undefined or misspelt one returns 127 and prints nothing
-verdicts_end 106 || fail=1
+verdicts_end 139 || fail=1
 
 # the hooks as shipped: runs even under --no-install-check (git skips a non-executable hook silently)
 sh "$here/check-hook-modes.sh" || fail=1

@@ -54,6 +54,7 @@ secret_scrub <"$tmp/m0" >"$tmp/m"
 secret_load_table "$tmp/patterns" || exit 2
 
 found=0
+checked=0
 while IFS="$TAB" read -r pname pre; do
   if grep -a -q -E -e "$pre" "$tmp/m"; then
     printf "commit-msg REFUSED: the commit message matches secret pattern '%s'. The match is not shown.\n" "$pname" >&2
@@ -62,7 +63,11 @@ while IFS="$TAB" read -r pname pre; do
     rc=$?
     [ "$rc" -eq 1 ] || exit 2
   fi
+  checked=$((checked + 1))
 done <"$tmp/patterns"
+
+# No all-clear unless every loaded pattern was checked (see secret_load_table).
+[ "$checked" -eq "$SECRET_PATTERN_COUNT" ] || { echo "checked $checked of $SECRET_PATTERN_COUNT patterns" >&2; exit 2; }
 
 [ "$found" -eq 0 ] || exit 11
 printf '%s\n' "$clear_token"

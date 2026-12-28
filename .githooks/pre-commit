@@ -92,22 +92,35 @@ awk -v ADDED="$tmp/added" -v OWNER="$tmp/owner" '
 
 secret_scrub <"$tmp/added" >"$tmp/added.s"
 
+checked=0
 while IFS="$TAB" read -r pname pre; do
-  # rc 0 = match, 1 = none; anything else is a real error and aborts the check (refuse)
-  if grep -a -n -E -e "$pre" "$tmp/added.s" >"$tmp/hit"; then
+  # rc 0 = match, 1 = none; anything else is a real error and aborts the check (refuse). The
+  # decision is taken with no redirect: a redirect that fails skips grep, and bash (the macOS
+  # /bin/sh) then returns 1, the same as "no match" (dash returns 2).
+  if grep -a -q -E -e "$pre" "$tmp/added.s"; then
+    grep -a -n -E -e "$pre" "$tmp/added.s" >"$tmp/hit" || exit 2
     cut -d: -f1 <"$tmp/hit" >"$tmp/hitn"
     awk 'NR == FNR { want[$1] = 1; next } (FNR in want) { print }' "$tmp/hitn" "$tmp/owner" >"$tmp/who0"
     sort -u "$tmp/who0" >"$tmp/who"
+    named=0
     while IFS= read -r wf; do
       wf=$(printf '%s' "$wf" | tr '\001' '\n')
       printf "pre-commit REFUSED: %s adds text matching secret pattern '%s'. The match is not shown.\n" "$wf" "$pname" >&2
+      named=1
     done <"$tmp/who"
+    # A match with no file named means the list was not read. Checked after the loop: an `||` on
+    # the loop would switch `set -e` off inside its body.
+    [ "$named" -eq 1 ] || exit 2
     secret=1
   else
     rc=$?
     [ "$rc" -eq 1 ] || exit 2
   fi
+  checked=$((checked + 1))
 done <"$tmp/patterns"
+
+# No all-clear unless every loaded pattern was checked (see secret_load_table).
+[ "$checked" -eq "$SECRET_PATTERN_COUNT" ] || { echo "checked $checked of $SECRET_PATTERN_COUNT patterns" >&2; exit 2; }
 
 [ "$secret" -eq 0 ] || exit 11
 printf '%s\n' "$clear_token"
