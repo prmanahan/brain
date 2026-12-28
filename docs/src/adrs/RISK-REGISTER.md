@@ -32,3 +32,27 @@ Risks the maintainer has accepted and that are still live. An id is never reused
 - **Compensating controls:** the pre-commit and commit-msg hooks under `.githooks/`; GitHub push protection with secret scanning, which is on; the disclosure check on every landing, in `just ci` or on its own for a documentation-only change, over the files and path names of HEAD's tree.
 - **Response:** a leaked secret is revoked at its issuer; rewriting public history does not withdraw it.
 - **Review:** every 3 months, the first one 3 months after the switch to the public repository. Parked, not deferred: nothing fires the review mechanically; it is raised with the maintainer through a tracker task, and each review files the next one.
+
+## RISK-0007: An outsider with write access publishes a harmful release, or puts harmful code into a genuine one
+
+- **Status:** accepted
+- **Date signed off:** 2026-12-28
+- **Signed off by:** the maintainer
+- **Rating:** low likelihood, high impact
+- **Actor:** an outsider who gets the maintainer's GitHub account, or any credential with write access to this repository
+- **STRIDE category:** S, T
+- **Rationale:** they can publish a release by hand, tag a commit with an edited workflow, or put code on `main` that ships in the next genuine release and passes every check.
+- **Compensating controls:** two-factor sign-in on the maintainer's account is the main control, and the maintainer confirmed on 2026-12-28 that it is on; it limits only a takeover of the account, not a stolen token or key. Release immutability stops changes to a published release's files, not a new bad release. puck takes only the version and checksum its own repository names; that is no help if the same credential can also write puck's repository, if the release was bad when pinned, or for someone following README.md, who has no pin.
+- **Review:** every 3 months, together with RISK-0004. Build provenance is reconsidered then. Parked, not deferred: nothing fires the review mechanically; it is raised with the maintainer through the same tracker task as RISK-0004.
+
+## RISK-0008: Harmful code in a dependency, build tool or GitHub action ships in a genuine release
+
+- **Status:** accepted
+- **Date signed off:** 2026-12-28
+- **Signed off by:** the maintainer
+- **Rating:** low likelihood, high impact
+- **Actor:** publishers of the crates and tools brain is built from, GitHub actions included
+- **STRIDE category:** T, E
+- **Rationale:** harmful code that no advisory names yet passes every check, and the released program runs with all the rights of the person who runs puck.
+- **Compensating controls:** the committed `Cargo.lock`; `cargo deny check` in every release build; checksums on the tools the workflow downloads itself; actions pinned by full commit SHA; and a build job that cannot publish. These catch a changed file or a known advisory, and keep build code from publishing. None detects new harmful code.
+- **Review:** as RISK-0007: every 3 months, together with RISK-0004. Parked, not deferred: nothing fires the review mechanically; it is raised with the maintainer through the same tracker task.
